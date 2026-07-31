@@ -1,0 +1,421 @@
+import os
+import json
+import asyncio
+from typing import List
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException, UploadFile, File, Form, Depends
+from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel
+import uvicorn
+import subprocess
+import shutil
+import uuid
+import pyautogui
+
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+
+from logs.logger import logger
+from automation.pc_control import PCController
+from mobile.dependencies import APIDependencies
+from mobile.system_monitor import SystemMonitor
+from security.auth_manager import AuthManager
+
+# Setup Limiter
+limiter = Limiter(key_func=get_remote_address)
+app = FastAPI(title="UGI Mobile Control API")
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+ACTIVE_PORT = None
+
+# Allow CORS for local network
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.middleware("http")
+async def add_cache_control_header(request: Request, call_next):
+    logger.info(f"INCOMING REQUEST: {request.method} {request.url}")
+    response = await call_next(request)
+    if response.status_code == 404:
+        logger.error(f"404 NOT FOUND for: {request.url}")
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
+
+# Authentication PIN
+AUTH_PIN = os.getenv("UGI_MOBILE_PIN", "0000")
+
+# Security Dependency
+security = HTTPBearer()
+
+def verify_jwt(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    AuthManager.verify_token(credentials.credentials)
+    return credentials.credentials
+
+# Setup static files directory
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+if not os.path.exists(STATIC_DIR):
+    os.makedirs(STATIC_DIR)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+if os.path.exists(ASSETS_DIR):
+    app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
+
+from admin_panel.server import admin_router
+ADMIN_STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "admin_panel", "static")
+app.mount("/admin_static", StaticFiles(directory=ADMIN_STATIC_DIR, html=True), name="admin_static")
+app.include_router(admin_router)
+
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+        logger.info("Mobile client connected via WebSocket.")
+        
+        # Send initial state if available
+        if APIDependencies.state_manager:
+            state = getattr(APIDependencies.state_manager.current_state, "name", "IDLE")
+            await self.send_state(state)
+
+    def disconnect(self, websocket: WebSocket):
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+            logger.info("Mobile client disconnected.")
+
+    async def broadcast(self, message: str):
+        for connection in self.active_connections:
+            try:
+                await connection.send_text(message)
+            except Exception as e:
+                logger.error(f"WebSocket broadcast error: {e}")
+
+    async def send_state(self, state: str):
+        await self.broadcast(json.dumps({"type": "state_change", "state": state}))
+
+    def sync_broadcast_state(self, state: str):
+        # We must schedule the async broadcast on the uvicorn event loop
+        # Since uvicorn loop might be running, we can use asyncio.run_coroutine_threadsafe
+        # But if we don't have a ref to the loop, we can just grab it if we are lucky, 
+        # or we store the loop in the manager when the first client connects, or just loop through.
+        # Actually, best way is to try grabbing the running loop. If it fails, not much we can do safely.
+        try:
+            # Create a background thread event loop just for broadcasting if needed, 
+            # but wait, uvicorn runs its own loop. We should store it.
+            if hasattr(self, 'server_loop') and self.server_loop:
+                asyncio.run_coroutine_threadsafe(self.send_state(state), self.server_loop)
+        except Exception as e:
+            logger.error(f"Sync broadcast error: {e}")
+
+    def sync_broadcast(self, data: dict):
+        try:
+            if hasattr(self, 'server_loop') and self.server_loop:
+                asyncio.run_coroutine_threadsafe(self.broadcast(json.dumps(data)), self.server_loop)
+        except Exception as e:
+            logger.error(f"Sync broadcast error: {e}")
+
+manager = ConnectionManager()
+
+# Data models
+from typing import Optional
+
+class CommandRequest(BaseModel):
+    command: str
+    action: str
+    extra: Optional[str] = None
+
+class ChatRequest(BaseModel):
+    text: str
+
+class AuthRequest(BaseModel):
+    pin: str
+
+class FaceRegisterRequest(BaseModel):
+    image_b64: str
+
+@app.get("/", response_class=HTMLResponse)
+async def get_index():
+    index_path = os.path.join(STATIC_DIR, "index.html")
+    if os.path.exists(index_path):
+        with open(index_path, "r", encoding="utf-8") as f:
+            content = f.read()
+            from fastapi.responses import Response
+            return Response(content=content, media_type="text/html", headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0"
+            })
+    return "<h1>UGI Mobile UI Not Found</h1>"
+
+@app.post("/api/register_face")
+async def register_face(req: FaceRegisterRequest):
+    try:
+        import base64
+        import os
+        header, encoded = req.image_b64.split(",", 1)
+        data = base64.b64decode(encoded)
+        
+        security_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "security")
+        os.makedirs(security_dir, exist_ok=True)
+        
+        face_path = os.path.join(security_dir, "master_face.jpg")
+        with open(face_path, "wb") as f:
+            f.write(data)
+            
+        return {"status": "success", "message": "Face registered successfully"}
+    except Exception as e:
+        logger.error(f"Error saving face: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/pair")
+@limiter.limit("50/minute")
+async def pair_device(request: Request, req: AuthRequest):
+    if req.pin != AUTH_PIN:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    token = AuthManager.create_access_token("MobileDevice")
+    return {"status": "ok", "token": token}
+
+@app.get("/api/chrome_profiles")
+async def get_chrome_profiles(token: str = Depends(verify_jwt)):
+    import os, json
+    path = os.path.expandvars(r'%LOCALAPPDATA%\Google\Chrome\User Data')
+    if not os.path.exists(path):
+        return []
+    profiles = [d for d in os.listdir(path) if d == 'Default' or d.startswith('Profile ')]
+    res = []
+    for p in profiles:
+        pref_path = os.path.join(path, p, 'Preferences')
+        if os.path.exists(pref_path):
+            try:
+                with open(pref_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    
+                    # Try to get email and full name from account_info
+                    account_info = data.get('account_info', [])
+                    email = ""
+                    full_name = ""
+                    if account_info and len(account_info) > 0:
+                        email = account_info[0].get('email', '')
+                        full_name = account_info[0].get('full_name', '')
+                        
+                    # Fallback to profile name
+                    prof_name = data.get('profile', {}).get('name', p)
+                    
+                    if email:
+                        display_name = f"{full_name} ({email})" if full_name else email
+                    else:
+                        display_name = prof_name
+                        
+                    res.append({"dir": p, "name": display_name})
+            except Exception as e:
+                res.append({"dir": p, "name": p})
+    return res
+
+@app.post("/api/auth")
+async def authenticate(req: AuthRequest):
+    if req.pin != AUTH_PIN:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return {"status": "ok"}
+
+@app.on_event("startup")
+async def startup_event():
+    manager.server_loop = asyncio.get_running_loop()
+
+@app.post("/api/command")
+@limiter.limit("200/minute")
+async def execute_command(request: Request, req: CommandRequest, token: str = Depends(verify_jwt)):
+    logger.info(f"Mobile API Command received: {req.command} - {req.action}")
+    result = "Unknown command"
+    
+    try:
+        if req.command == "app":
+            if req.action == "chrome":
+                if req.extra:
+                    os.system(f'start chrome --profile-directory="{req.extra}"')
+                else:
+                    os.system("start chrome")
+                result = f"Opened Chrome ({req.extra})" if req.extra else "Opened Chrome"
+            elif req.action == "code":
+                os.system("code")
+                result = "Opened VS Code"
+            else:
+                result = PCController.open_app(req.action)
+        elif req.command == "system":
+            result = PCController.system_control(req.action, req.extra)
+        elif req.command == "power":
+            if req.extra != AUTH_PIN:
+                logger.warning(f"Unauthorized power command attempt: {req.action}")
+                raise HTTPException(status_code=401, detail="Security PIN required for power commands")
+                
+            # For safety, we only simulate power actions in this script, 
+            # or actually run them if you want.
+            if req.action == "shutdown":
+                os.system("shutdown /s /t 60")
+                result = "Shutting down in 60 seconds."
+            elif req.action == "restart":
+                os.system("shutdown /r /t 60")
+                result = "Restarting in 60 seconds."
+        elif req.command == "media":
+            result = PCController.media_control(req.action)
+        elif req.command == "voice":
+            if not APIDependencies.pipeline_manager:
+                return {"status": "error", "result": "Pipeline not ready"}
+            if req.action == "start_listen":
+                APIDependencies.pipeline_manager.on_wake_word_detected()
+                result = "Started listening"
+            elif req.action == "stop_listen":
+                from core.pipeline.state_manager import AssistantState
+                APIDependencies.pipeline_manager.state_manager.transition_to(AssistantState.INTERRUPTED)
+                result = "Stopped listening"
+        elif req.command == "routine":
+            from automation.routines import RoutineManager
+            result = RoutineManager.execute_routine(req.action)
+            
+        return {"status": "success", "result": result}
+    except Exception as e:
+        logger.error(f"Mobile API Command Error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/history")
+async def get_history(token: str = Depends(verify_jwt)):
+    from memory.db_manager import db
+    history = db.get_recent_history(limit=50)
+    return {"history": history}
+
+@app.post("/api/chat")
+@limiter.limit("200/minute")
+async def send_chat(request: Request, req: ChatRequest, token: str = Depends(verify_jwt)):
+    if not APIDependencies.pipeline_manager:
+        raise HTTPException(status_code=503, detail="Pipeline Manager not ready")
+        
+    # This will trigger the AI response cycle (including TTS on the PC)
+    logger.info(f"Mobile Chat Received: {req.text}")
+    APIDependencies.pipeline_manager.process_text_command(req.text)
+    
+    return {"status": "success", "message": "Command sent to UGI."}
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    try:
+        AuthManager.verify_token(token)
+    except:
+        await websocket.close(code=1008)
+        return
+        
+    await manager.connect(websocket)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            # Simple ping/pong or command over ws if needed
+            if data == "ping":
+                await websocket.send_text("pong")
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+    except Exception as e:
+        logger.error(f"WebSocket error: {e}")
+        manager.disconnect(websocket)
+
+class TerminalRequest(BaseModel):
+    cmd: str
+
+@app.post("/api/terminal")
+@limiter.limit("10/minute")
+async def execute_terminal(request: Request, req: TerminalRequest, token: str = Depends(verify_jwt)):
+    try:
+        process = subprocess.Popen(req.cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        stdout, stderr = process.communicate(timeout=10)
+        return {"status": "success", "output": stdout + stderr}
+    except Exception as e:
+        return {"status": "error", "output": str(e)}
+
+@app.post("/api/upload")
+@limiter.limit("5/minute")
+async def upload_file(request: Request, token: str = Depends(verify_jwt), file: UploadFile = File(...)):
+    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloads")
+    os.makedirs(upload_dir, exist_ok=True)
+    
+    file_path = os.path.join(upload_dir, file.filename)
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+    
+    return {"status": "success", "filename": file.filename}
+
+@app.get("/api/screenshot")
+@limiter.limit("5/minute")
+async def get_screenshot(request: Request, token: str = Depends(verify_jwt)):
+    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloads")
+    os.makedirs(upload_dir, exist_ok=True)
+    
+    screenshot_path = os.path.join(upload_dir, f"screenshot_{uuid.uuid4().hex[:8]}.png")
+    pyautogui.screenshot(screenshot_path)
+    
+    return FileResponse(screenshot_path, media_type="image/png")
+
+@app.get("/api/webcam")
+@limiter.limit("5/minute")
+async def get_webcam(request: Request, token: str = Depends(verify_jwt)):
+    frame_base64 = PCController.get_webcam_frame()
+    if not frame_base64:
+        raise HTTPException(status_code=500, detail="Failed to capture webcam frame")
+        
+    return {"status": "success", "image": frame_base64}
+
+@app.websocket("/ws/monitor")
+async def websocket_monitor_endpoint(websocket: WebSocket):
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    try:
+        AuthManager.verify_token(token)
+    except:
+        await websocket.close(code=1008)
+        return
+        
+    await websocket.accept()
+    try:
+        while True:
+            stats = await asyncio.to_thread(SystemMonitor.get_stats)
+            await websocket.send_json(stats)
+            await asyncio.sleep(2.0)
+    except Exception as e:
+        logger.error(f"Monitor WebSocket error: {e}")
+
+@app.api_route("/{path_name:path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"])
+async def catch_all(request: Request, path_name: str):
+    logger.error(f"CATCH-ALL HIT! Method: {request.method}, URL: {request.url}")
+    return HTMLResponse(content=f"<h1>DEBUG CATCH-ALL</h1><p>You tried to hit: {request.url}</p><p>Method: {request.method}</p>", status_code=404)
+
+def run_server():
+    """Runs the FastAPI server in a blocking way (intended for a separate thread)."""
+    import socket
+    def find_free_port(start_port=8000, max_port=8100):
+        for port in range(start_port, max_port):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                if s.connect_ex(('127.0.0.1', port)) != 0 and s.connect_ex(('0.0.0.0', port)) != 0:
+                    return port
+        return start_port
+
+    global ACTIVE_PORT
+    free_port = find_free_port()
+    ACTIVE_PORT = free_port
+    logger.info(f"Starting Mobile Control Server on 0.0.0.0:{free_port}")
+    uvicorn.run(app, host="0.0.0.0", port=free_port, log_level="error")

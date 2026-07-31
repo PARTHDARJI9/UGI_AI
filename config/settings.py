@@ -1,0 +1,78 @@
+import os
+import secrets
+from cryptography.fernet import Fernet
+from dotenv import load_dotenv, set_key
+
+# Ensure .env exists
+env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+if not os.path.exists(env_path):
+    with open(env_path, "w") as f:
+        f.write("\n")
+
+# Load environment variables from .env file
+load_dotenv(env_path)
+
+class Settings:
+    """Application configuration and settings loader."""
+    
+    # API Keys
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+    ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY")
+    ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID")
+    PICOVOICE_ACCESS_KEY = os.getenv("PICOVOICE_ACCESS_KEY")
+    OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
+    NEWS_API_KEY = os.getenv("NEWS_API_KEY")
+    
+    # TTS Settings
+    TTS_DEFAULT_VOICE_GU = os.getenv("TTS_DEFAULT_VOICE_GU", "gu-IN-DhwaniNeural")
+    TTS_DEFAULT_VOICE_HI = os.getenv("TTS_DEFAULT_VOICE_HI", "hi-IN-SwaraNeural")
+    TTS_DEFAULT_VOICE_EN = os.getenv("TTS_DEFAULT_VOICE_EN", "en-US-AriaNeural")
+    TTS_CACHE_ENABLED = os.getenv("TTS_CACHE_ENABLED", "True").lower() in ("true", "1", "yes")
+    
+    # Security Keys
+    UGI_PASSWORD = os.getenv("UGI_PASSWORD", "1234")
+    JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+    AES_SECRET_KEY = os.getenv("AES_SECRET_KEY")
+    
+    @classmethod
+    def derive_aes_key(cls, password: str) -> bytes:
+        import base64
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        
+        # Static salt for derivation
+        salt = b'ugi_secure_salt_2026'
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=salt,
+            iterations=480000,
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(password.encode()))
+        return key
+        
+    if not JWT_SECRET_KEY:
+        JWT_SECRET_KEY = secrets.token_hex(32)
+        set_key(env_path, "JWT_SECRET_KEY", JWT_SECRET_KEY)
+        
+    if not AES_SECRET_KEY:
+        AES_SECRET_KEY = Fernet.generate_key().decode()
+        set_key(env_path, "AES_SECRET_KEY", AES_SECRET_KEY)
+    
+    # General Settings
+    ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+    LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+    
+    # Feature Toggles
+    ENABLE_VISION = os.getenv("ENABLE_VISION", "True").lower() in ("true", "1", "yes")
+    ENABLE_VOICE_BIOMETRICS = os.getenv("ENABLE_VOICE_BIOMETRICS", "False").lower() in ("true", "1", "yes")
+    ENABLE_FACE_AUTH = os.getenv("ENABLE_FACE_AUTH", "False").lower() in ("true", "1", "yes")
+    ENABLE_GHOSTING = os.getenv("ENABLE_GHOSTING", "True").lower() in ("true", "1", "yes")
+    ENABLE_ALWAYS_ON = os.getenv("ENABLE_ALWAYS_ON", "True").lower() in ("true", "1", "yes")
+    
+    # Paths
+    BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    DB_PATH = os.path.join(BASE_DIR, "database", "ugi_memory.db")
+    ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+
+settings = Settings()

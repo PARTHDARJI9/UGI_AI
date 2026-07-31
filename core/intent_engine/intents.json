@@ -1,0 +1,91 @@
+{
+  "intents": {
+    "sandbox_bypass": {
+      "phrases": ["yes", "ha", "haan", "ok", "ચલાવ", "હા", "કર"]
+    },
+    "sandbox_abort": {
+      "phrases": ["no", "na", "cancel", "stop", "ના", "બંધ", "રહેવા દે"]
+    },
+    "mode_stealth": {
+      "phrases": ["stealth mode", "stealth active"]
+    },
+    "mode_developer": {
+      "phrases": ["developer mode", "overdrive mode"]
+    },
+    "mode_focus": {
+      "phrases": ["focus mode", "study mode"]
+    },
+    "mode_alert": {
+      "phrases": ["high alert", "combat mode", "alert mode"]
+    },
+    "mode_normal": {
+      "phrases": ["normal mode", "default mode", "standby mode"]
+    },
+    "offline_llm_on": {
+      "phrases": ["offline mode on", "offline chalu kar", "100% offline", "lokal model chalu kar", "લોકલ મોડલ ચાલુ", "ઓફલાઇન મોડ ચાલુ"]
+    },
+    "online_llm_on": {
+      "phrases": ["online mode on", "internet mode", "online chalu kar", "ઓનલાઇન મોડ ચાલુ"]
+    },
+    "open_app": {
+      "phrases": ["open", "launch", "start", "khol", "chalu kar", "ખોલ", "ચાલુ કર", "ઓપન કર"],
+      "regex_extractors": {
+        "app_name": ["^(?:open|start|launch)\\s+(.+)$", "^(.+?)\\s+(?:khol|kholo|chalu kar|start kar|khol ne|kholje|open kar|ખોલ|ખોલો|ચાલુ કર|ઓપન કર)$"]
+      }
+    },
+    "routine_top_app": {
+      "phrases": ["હા ચાલુ કર", "ha chalu kar", "રૂટીન", "routine chalu", "top app khol", "ha kholi de"]
+    },
+    "close_window": {
+      "phrases": ["close window", "વિન્ડો બંધ કર", "window bandh", "app bandh", "close app"]
+    },
+    "check_background_apps": {
+      "phrases": ["background apps", "કઈ એપ્સ ચાલુ છે", "check background"]
+    },
+    "sentry_stop": {
+      "phrases": ["security bandh", "security stop", "સિક્યોરિટી બંધ", "કેમેરા બંધ", "stop sentry", "off"]
+    },
+    "sentry_start": {
+      "phrases": ["sentry mode", "સિક્યોરિટી ચાલુ", "i am going away", "hu pc thi dur jau", "lockdown", "face security start"]
+    },
+    "volume_up": {
+      "phrases": ["volume up", "અવાજ વધાર"]
+    },
+    "volume_down": {
+      "phrases": ["volume down", "અવાજ ઓછો"]
+    },
+    "volume_mute": {
+      "phrases": ["mute", "અવાજ બંધ"]
+    },
+    "search_file": {
+      "phrases": ["where is", "find", "search for", "kya che", "kya chhe", "sodhi aapo", "shodhi aapo", "sodhi ne aape", "sodho", "goti aapo", "ક્યાં છે", "શોધી આપો", "ક્યા છે", "શોધો", "ગોતી આપો"],
+      "regex_extractors": {
+        "query": ["(?:where is|find|search for|kya che|kya chhe|ક્યાં છે|ક્યા છે) (.*)", "(.*) (?:kya che|kya chhe|sodhi aapo|shodhi aapo|sodhi ne aape|sodho|goti aapo|ક્યાં છે|શોધી આપો|ક્યા છે|શોધો|ગોતી આપો)"]
+      }
+    },
+    "play_youtube": {
+      "phrases": ["play", "youtube par", "યુટ્યુબ પર", "on youtube", "vagad", "vagaad", "વગાડ", "લગાવ", "youtube", "યુટ્યુબ"],
+      "regex_extractors": {
+        "query": ["(?:play|youtube par|યુટ્યુબ પર) (.*) (?:on youtube|vagad|vagaad|વગાડ|લગાવ)", "(?:youtube|play|યુટ્યુબ) (.*)"]
+      }
+    },
+    "greeting": {
+      "phrases": ["kem cho", "kem chho", "how are you", "su kare che", "shu kare che", "hello", "hi", "hey", "hello ugi", "hi ugi"]
+    },
+    "time_query": {
+      "phrases": ["time", "samay", "ketla vagya", "ક્યા ટાઈમ", "સમય", "ટાઈમ", "વાગ્યા"]
+    },
+    "date_query": {
+      "phrases": ["date", "tarikh", "aaje kai tarikh", "તારીખ", "કઈ તારીખ"]
+    },
+    "news_query": {
+      "phrases": ["news", "samachar", "સમાચાર", "ન્યૂઝ", "aajna news"]
+    },
+    "count_folders": {
+      "phrases": ["ketla folder", "કેટલા ફોલ્ડર", "ketli file", "કેટલી ફાઈલ"]
+    },
+    "check_screen": {
+      "phrases": ["screen par", "su thay rahyu", "સ્ક્રીન પર", "શું ચાલી", "shu chali", "su chali"]
+    }
+  }
+}

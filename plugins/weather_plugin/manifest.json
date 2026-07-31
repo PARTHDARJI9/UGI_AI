@@ -1,0 +1,7 @@
+{
+  "id": "weather_plugin",
+  "name": "Weather Plugin",
+  "version": "1.0.0",
+  "description": "Mock plugin that fetches live weather data (Simulated).",
+  "permissions": ["network", "location"]
+}

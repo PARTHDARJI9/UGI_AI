@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UGI Holographic Orb</title>
+    <style>
+        :root {
+            --orb-primary: #00d2ff;
+            --orb-secondary: #3a7bd5;
+            --orb-glow: rgba(0, 210, 255, 0.6);
+            --bg-color: #050914;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            perspective: 1000px;
+        }
+
+        /* The main container for the orb */
+        .orb-container {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            animation: float 6s ease-in-out infinite;
+            transform-style: preserve-3d;
+        }
+
+        /* The core glowing bubble */
+        .orb-core {
+            position: absolute;
+            width: 220px;
+            height: 220px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.8), var(--orb-primary) 40%, var(--orb-secondary) 80%, #001233 100%);
+            box-shadow: 
+                0 0 50px var(--orb-glow),
+                inset 0 0 40px rgba(255, 255, 255, 0.6),
+                inset -20px -20px 40px rgba(0, 0, 0, 0.5);
+            filter: blur(2px);
+            z-index: 10;
+            animation: pulse 4s ease-in-out infinite alternate;
+        }
+
+        /* Glassmorphism Outer Shell */
+        .orb-shell {
+            position: absolute;
+            width: 250px;
+            height: 250px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, rgba(255, 255, 255, 0.4) 0%, rgba(255, 255, 255, 0.05) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 8px 32px 0 rgba(0, 210, 255, 0.37);
+            z-index: 15;
+            animation: shellRotate 15s linear infinite;
+        }
+
+        /* Inner Ring 1 */
+        .ring {
+            position: absolute;
+            width: 280px;
+            height: 280px;
+            border-radius: 50%;
+            border: 2px solid rgba(0, 210, 255, 0.3);
+            border-top: 2px solid var(--orb-primary);
+            z-index: 5;
+            animation: spin 8s linear infinite;
+        }
+
+        /* Inner Ring 2 */
+        .ring:nth-child(3) {
+            width: 320px;
+            height: 320px;
+            border: 1px solid rgba(58, 123, 213, 0.2);
+            border-bottom: 2px solid var(--orb-secondary);
+            animation: spin-reverse 12s linear infinite;
+        }
+
+        /* UGI Text Logo inside the Orb */
+        .orb-text {
+            position: absolute;
+            z-index: 20;
+            color: white;
+            font-size: 2.5rem;
+            font-weight: 800;
+            letter-spacing: 4px;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.8), 0 0 20px var(--orb-primary);
+            pointer-events: none;
+            animation: textGlow 3s ease-in-out infinite alternate;
+        }
+
+        /* Particles container */
+        .particles {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+        }
+
+        .particle {
+            position: absolute;
+            background-color: var(--orb-primary);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--orb-primary);
+            opacity: 0;
+            animation: particleAnim 4s infinite ease-in;
+        }
+
+        /* Keyframes */
+        @keyframes float {
+            0% { transform: translateY(0px) rotateX(0deg) rotateY(0deg); }
+            50% { transform: translateY(-20px) rotateX(10deg) rotateY(10deg); }
+            100% { transform: translateY(0px) rotateX(0deg) rotateY(0deg); }
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.95); box-shadow: 0 0 40px var(--orb-glow), inset 0 0 40px rgba(255, 255, 255, 0.6); }
+            100% { transform: scale(1.05); box-shadow: 0 0 80px var(--orb-glow), inset 0 0 60px rgba(255, 255, 255, 0.8); }
+        }
+
+        @keyframes shellRotate {
+            0% { transform: rotateZ(0deg) rotateY(0deg); }
+            100% { transform: rotateZ(360deg) rotateY(360deg); }
+        }
+
+        @keyframes spin {
+            0% { transform: rotateX(60deg) rotateY(0deg) rotateZ(0deg); }
+            100% { transform: rotateX(60deg) rotateY(360deg) rotateZ(360deg); }
+        }
+
+        @keyframes spin-reverse {
+            0% { transform: rotateX(70deg) rotateY(360deg) rotateZ(0deg); }
+            100% { transform: rotateX(70deg) rotateY(0deg) rotateZ(-360deg); }
+        }
+
+        @keyframes textGlow {
+            0% { opacity: 0.8; text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 0 0 20px var(--orb-primary); }
+            100% { opacity: 1; text-shadow: 0 0 20px rgba(255, 255, 255, 1), 0 0 40px var(--orb-primary), 0 0 60px var(--orb-secondary); }
+        }
+
+        @keyframes particleAnim {
+            0% {
+                transform: translateY(100px) scale(0);
+                opacity: 0;
+            }
+            20% {
+                opacity: 1;
+            }
+            80% {
+                opacity: 0.8;
+            }
+            100% {
+                transform: translateY(-200px) scale(1.5);
+                opacity: 0;
+            }
+        }
+
+        /* Dynamic interaction */
+        .orb-container:hover .orb-core {
+            animation-duration: 1s;
+            background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.9), #00f2fe 40%, #4facfe 80%, #001233 100%);
+        }
+        
+        .orb-container:hover .ring {
+            animation-duration: 4s;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="particles" id="particles"></div>
+
+    <div class="orb-container">
+        <div class="ring"></div>
+        <div class="ring"></div>
+        <div class="orb-core"></div>
+        <div class="orb-shell"></div>
+        <div class="orb-text">UGI</div>
+    </div>
+
+    <script>
+        // Generate JS particles dynamically for the background
+        const particlesContainer = document.getElementById('particles');
+        const particleCount = 40;
+
+        for (let i = 0; i < particleCount; i++) {
+            createParticle();
+        }
+
+        function createParticle() {
+            const particle = document.createElement('div');
+            particle.classList.add('particle');
+            
+            // Random properties
+            const size = Math.random() * 6 + 2;
+            const left = Math.random() * 100;
+            const duration = Math.random() * 3 + 3;
+            const delay = Math.random() * 5;
+            
+            particle.style.width = `${size}px`;
+            particle.style.height = `${size}px`;
+            particle.style.left = `${left}%`;
+            particle.style.bottom = `-10%`;
+            particle.style.animationDuration = `${duration}s`;
+            particle.style.animationDelay = `${delay}s`;
+            
+            particlesContainer.appendChild(particle);
+        }
+
+        // Add mouse move interactive parallax
+        document.addEventListener('mousemove', (e) => {
+            const x = (window.innerWidth / 2 - e.pageX) / 30;
+            const y = (window.innerHeight / 2 - e.pageY) / 30;
+            const orb = document.querySelector('.orb-container');
+            orb.style.transform = `translateY(0px) rotateX(${y}deg) rotateY(${-x}deg)`;
+        });
+
+        // Reset transform on mouse leave to allow float animation
+        document.addEventListener('mouseleave', () => {
+            const orb = document.querySelector('.orb-container');
+            orb.style.transform = `translateY(0px) rotateX(0deg) rotateY(0deg)`;
+        });
+    </script>
+</body>
+</html>

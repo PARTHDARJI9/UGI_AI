@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UGI Digital Human</title>
+    <link rel="stylesheet" href="css/style.css?v=2">
+    
+    <!-- Three.js and add-ons -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+                "@pixiv/three-vrm": "https://unpkg.com/@pixiv/three-vrm@3.0.0/lib/three-vrm.module.js"
+            }
+        }
+    </script>
+
+    <!-- Visual Error Logger -->
+    <script>
+        window.onerror = function(msg, url, lineNo, columnNo, error) {
+            const errDiv = document.getElementById('error-log');
+            if (errDiv) {
+                errDiv.innerHTML += `<p>Error: ${msg} at ${lineNo}:${columnNo}</p>`;
+            }
+            return false;
+        };
+        window.addEventListener('unhandledrejection', function(event) {
+            const errDiv = document.getElementById('error-log');
+            if (errDiv) {
+                errDiv.innerHTML += `<p>Promise Error: ${event.reason}</p>`;
+            }
+        });
+    </script>
+</head>
+<body>
+    <div id="error-log" style="position:absolute; top:10px; left:10px; color:red; font-family:monospace; z-index:9999; pointer-events:none;"></div>
+
+    <div id="ui-layer">
+        <div class="glass-panel top-panel" style="display: flex; align-items: center;">
+            <h1 style="margin: 0;">UGI <span class="accent">CORE</span></h1>
+            <div class="status-indicator" style="margin-left: 20px;">
+                <div class="dot"></div>
+                <span id="status-text">SYSTEM ONLINE</span>
+            </div>
+            <a href="/center" class="nav-btn" style="margin-left:auto; text-decoration:none; padding:8px 15px; background:rgba(0, 240, 255, 0.1); border:1px solid var(--neon-blue); border-radius:5px; color:var(--neon-blue); font-family:'Rajdhani', sans-serif; font-weight:bold; font-size:1.1rem; box-shadow:0 0 10px rgba(0, 240, 255, 0.2); transition: all 0.3s ease;">COMMAND CENTER &raquo;</a>
+        </div>
+        
+        <div class="glass-panel bottom-panel">
+            <div class="metrics">
+                <div class="metric">
+                    <span class="label">EMOTION</span>
+                    <span class="value" id="emotion-text">NEUTRAL</span>
+                </div>
+                <div class="metric">
+                    <span class="label">AUDIO SYNC</span>
+                    <div class="audio-bar">
+                        <div class="audio-fill" id="audio-fill"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3D Canvas Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Main Module Script -->
+    <!-- Add a timestamp cache buster so QWebEngine fetches the latest main.js -->
+    <script>
+        const script = document.createElement('script');
+        script.type = 'module';
+        script.src = `js/main.js?t=${Date.now()}`;
+        document.body.appendChild(script);
+    </script>
+    <script>
+        if (window.location.search.includes('widget=1')) {
+            document.getElementById('ui-layer').style.display = 'none';
+            document.body.style.background = 'transparent';
+            document.getElementById('canvas-container').style.boxShadow = 'none';
+            // Disable post-processing bloom if needed by overriding renderer, but transparent body is enough
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S System Center</title>
+    <link rel="stylesheet" href="css/center.css">
+</head>
+
+<body>
+    <!-- JARVIS BACKGROUND ELEMENTS -->
+    <div class="scanlines"></div>
+    <div class="scan-bar"></div>
+    <div class="bg-particles">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+    </div>
+
+    <div class="container">
+        <!-- HEADER -->
+        <header style="display: flex; align-items: center; padding-bottom: 20px;">
+            <h1 class="glitch" data-text="UGI NEXUS COMMAND" style="margin: 0;">UGI NEXUS COMMAND</h1>
+            <div class="status-indicator" style="margin-left: 20px;">
+                <div id="conn-dot" class="dot disconnected"></div>
+                <span id="conn-status">UPLINK SEVERED</span>
+            </div>
+            <a href="/" class="nav-btn" style="margin-left:auto; text-decoration:none; padding:8px 15px; background:rgba(0, 240, 255, 0.1); border:1px solid var(--neon-blue); border-radius:5px; color:var(--neon-blue); font-family:'Rajdhani', sans-serif; font-weight:bold; font-size:1.1rem; box-shadow:0 0 10px rgba(0, 240, 255, 0.2); transition: all 0.3s ease;">&laquo; AVATAR VIEW</a>
+        </header>
+
+        <!-- DASHBOARD WRAPPER -->
+        <div class="dashboard-wrapper">
+            
+            <!-- LEFT SIDEBAR -->
+            <div class="sidebar">
+                
+                <!-- SECURITY / STATUS PANEL -->
+                <section class="panel">
+                    <h2><i class="fa-solid fa-shield-halved"></i> SYSTEM_DIAGNOSTICS</h2>
+                    <div class="status-grid">
+                        <div class="status-item">
+                            <span><span class="indicator status-on"></span>Core Matrix</span>
+                            <span style="color:var(--neon-blue);">ONLINE</span>
+                        </div>
+                        <div class="status-item">
+                            <span><span class="indicator status-warn"></span>Memory DB</span>
+                            <span id="stat-memory" style="color:var(--success);">SYNCED</span>
+                        </div>
+                        <div class="status-item">
+                            <span><span class="indicator status-blue"></span>Neural Net</span>
+                            <span id="stat-ai-val" style="color:var(--text-main);">STANDBY</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- PERSONALITY ENGINE -->
+                <section class="panel">
+                    <h2><i class="fa-solid fa-brain"></i> COGNITIVE_MODE</h2>
+                    <div class="control-group">
+                        <label>Active Persona</label>
+                        <select id="persona-select">
+                            <option value="Professional">Professional (Default)</option>
+                            <option value="Jarvis">Jarvis Protocol</option>
+                            <option value="Friendly">Friendly Assistant</option>
+                            <option value="Teacher">Teacher Mode</option>
+                            <option value="Sarcastic">Sarcastic</option>
+                            <option value="Friday">Friday Protocol</option>
+                        </select>
+                    </div>
+                    <div class="control-group">
+                        <label>Language Override</label>
+                        <select id="language-select">
+                            <option value="en">English (Primary)</option>
+                            <option value="gu">Gujarati (Local)</option>
+                            <option value="hi">Hindi (Regional)</option>
+                        </select>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <h2><i class="fa-solid fa-face-scan"></i> SECURITY_ENCODING</h2>
+                    <div class="control-group">
+                        <label>Target Identifier</label>
+                        <input type="text" id="new-face-name" placeholder="E.g. Admin, Boss...">
+                    </div>
+                    <button id="btn-learn-face" class="btn danger-style" style="width:100%;"><i class="fa-solid fa-fingerprint"></i> ENCODE TARGET</button>
+                </section>
+                
+                <!-- AVATAR LAYOUT PANEL -->
+                <section class="panel">
+                    <h2><i class="fa-solid fa-expand"></i> PROJECTION_TRANSFORM</h2>
+                    <div class="control-group">
+                        <label>Holo-Matrix Scale (<span id="scale-val">1.0</span>x)</label>
+                        <input type="range" id="scale-slider" min="0.01" max="10" step="0.01" value="1.0">
+                    </div>
+                    <div class="control-group">
+                        <label>Rotation (<span id="rot-val">0</span>°)</label>
+                        <input type="range" id="rot-slider" min="-180" max="180" step="1" value="0">
+                    </div>
+                    <div class="control-group">
+                        <label>Position X (<span id="posx-val">0</span>)</label>
+                        <input type="range" id="posx-slider" min="-5" max="5" step="0.1" value="0">
+                    </div>
+                    <div class="control-group">
+                        <label>Position Y (<span id="posy-val">-1.5</span>)</label>
+                        <input type="range" id="posy-slider" min="-5" max="5" step="0.1" value="-1.5">
+                    </div>
+                </section>
+            </div>
+
+            <!-- MAIN CONTENT AREA -->
+            <div class="main-content">
+
+                <!-- VOICE & LANGUAGE PANEL -->
+                <section class="panel" style="grid-column: 1 / -1;">
+                    <h2><i class="fa-solid fa-tower-broadcast"></i> COMM_LINK</h2>
+                    <div class="control-group">
+                        <label>Direct Input Override</label>
+                        <div style="display: flex; gap: 10px;">
+                            <input type="text" id="tts-input" placeholder="ENTER COMMAND..." style="flex: 1; min-width: 0;">
+                            <button id="btn-speak" class="btn primary" style="width: 140px; flex-shrink: 0;">TRANSMIT</button>
+                        </div>
+                    </div>
+                </section>
+                
+                <!-- KINETIC CONTROL PANEL -->
+                <section class="panel" style="grid-column: 1 / -1;">
+                    <h2><i class="fa-solid fa-robot"></i> KINETIC_CONTROL</h2>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                        <div>
+                            <label>State Machine</label>
+                            <div class="btn-grid">
+                                <button class="btn state-btn" data-state="IDLE">STANDBY</button>
+                                <button class="btn state-btn" data-state="LISTENING">ACQUIRING</button>
+                                <button class="btn state-btn" data-state="THINKING">PROCESSING</button>
+                                <button class="btn state-btn danger-style" data-state="ATTITUDE">COMBAT_STANCE</button>
+                                <button class="btn state-btn" data-state="SIT" style="grid-column: 1 / -1; border-color: var(--success); color: var(--success);">ENGAGE SEAT</button>
+                            </div>
+                        </div>
+                        <div>
+                            <label>Emotive Engine</label>
+                            <div class="btn-grid">
+                                <button class="btn emotion-btn" data-emotion="neutral">NEUTRAL</button>
+                                <button class="btn emotion-btn" data-emotion="happy">POSITIVE</button>
+                                <button class="btn emotion-btn" data-emotion="serious">HOSTILE</button>
+                                <button class="btn emotion-btn" data-emotion="excited">ALERT</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="divider"></div>
+                    <label>Embedded Kinematics</label>
+                    <div id="custom-animations" class="btn-grid" style="grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px;">
+                        <p style="font-size:12px; color:var(--text-dim);">AWAITING MESH DATA...</p>
+                    </div>
+                    <!-- MANUAL POSE INJECTION -->
+                    <div class="divider"></div>
+                    <div class="control-group" style="margin-top: 15px;">
+                        <label>Manual Pose Override</label>
+                        <div style="display: flex; gap: 10px;">
+                            <input type="text" id="pose-input" placeholder="Enter pose name (e.g. wave, dance)..." style="flex: 1; padding: 8px; min-width: 0;">
+                            <button id="btn-pose-execute" class="btn primary" style="width: 100px; flex-shrink: 0;">EXECUTE</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- MEMORY PANEL -->
+                <section class="panel">
+                    <h2><i class="fa-solid fa-database"></i> DATABANK_ACCESS</h2>
+                    <div class="control-group">
+                        <div style="display:flex; gap:10px;">
+                            <button id="btn-refresh-memory" class="btn primary" style="flex:1;">PULL_ARCHIVES</button>
+                            <button id="btn-summarize" class="btn danger-style" style="flex:1;">RUN_ANALYSIS</button>
+                        </div>
+                    </div>
+                    <div id="memory-display">
+                        AWAITING QUERY INPUT...
+                    </div>
+                </section>
+
+                <!-- SYSTEM EXECUTION PANEL -->
+                <section class="panel" style="grid-column: 1 / -1; border-color: var(--neon-blue);">
+                    <h2 style="color: var(--neon-blue);"><i class="fa-solid fa-terminal"></i> SYSTEM_EXECUTION</h2>
+                    <div class="btn-grid" style="grid-template-columns: repeat(4, 1fr);">
+                        <button class="btn exec-btn" data-app="chrome">LAUNCH CHROME</button>
+                        <button class="btn exec-btn" data-app="notepad">RUN NOTEPAD</button>
+                        <button class="btn exec-btn" data-app="calc">INIT CALCULATOR</button>
+                        <button class="btn exec-btn" data-app="explorer">OPEN EXPLORER</button>
+                    </div>
+                </section>
+
+                <!-- AVATAR LOAD PANEL -->
+                <section class="panel">
+                    <h2><i class="fa-solid fa-cube"></i> HOLO_PROJECTION_ASSETS</h2>
+                    <div class="control-group">
+                        <label>Asset Registry</label>
+                        <div style="display:flex; gap:10px;">
+                            <select id="avatar-select" style="flex:2;">
+                                <option value="">SCANNING...</option>
+                            </select>
+                            <button id="btn-load-avatar" class="btn primary" style="flex:1;">INJECT</button>
+                        </div>
+                    </div>
+                    <div class="control-group">
+                        <label>Sideload Asset (.glb)</label>
+                        <div style="display:flex; gap:10px;">
+                            <input type="file" id="avatar-upload" accept=".glb,.gltf,.vrm" style="flex:1; padding: 6px; min-width: 0;">
+                            <button id="btn-upload" class="btn" style="flex-shrink: 0;">UPLOAD</button>
+                        </div>
+                        <span id="upload-status" style="font-size: 12px; margin-top:5px; font-weight: bold;"></span>
+                    </div>
+                    <div class="divider"></div>
+                    <label style="color:var(--text-dim); font-size:0.95rem; font-weight:bold; letter-spacing:1px;">Environment Controls</label>
+                    <div style="display:flex; gap:10px; margin-top:10px;">
+                        <button id="btn-wireframe" class="btn primary" style="flex:1;"><i class="fa-solid fa-border-none"></i> WIREFRAME</button>
+                    </div>
+                    <div class="control-group" style="margin-top:15px;">
+                        <label>Light Intensity (<span id="light-val">1.0</span>x)</label>
+                        <input type="range" id="light-slider" min="0.0" max="3" step="0.1" value="1.0">
+                    </div>
+                </section>
+                
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${wsProto}//${window.location.host}/ws`;
+        let ws = new WebSocket(wsUrl);
+
+        const connStatus = document.getElementById('conn-status');
+        const connDot = document.getElementById('conn-dot');
+
+        ws.onopen = () => {
+            connStatus.innerText = "UPLINK ESTABLISHED";
+            connStatus.style.color = "var(--neon-blue)";
+            connDot.style.backgroundColor = "var(--neon-blue)";
+            connDot.classList.remove('disconnected');
+            connDot.classList.add('connected');
+            
+            const savedPersonality = localStorage.getItem('ugi_personality') || 'Professional';
+            sendCommand({ type: "personality", mode: savedPersonality });
+        };
+
+        ws.onclose = () => {
+            connStatus.innerText = "UPLINK SEVERED";
+            connStatus.style.color = "var(--danger)";
+            connDot.style.backgroundColor = "var(--danger)";
+            connDot.classList.remove('connected');
+            connDot.classList.add('disconnected');
+        };
+
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === 'avatar_loaded') {
+                    const anims = data.animations;
+                    const customContainer = document.getElementById('custom-animations');
+                    if (customContainer && anims) {
+                        customContainer.innerHTML = '';
+                        if (anims.length > 0) {
+                            anims.forEach(animName => {
+                                let btn = document.createElement('button');
+                                btn.className = 'btn';
+                                btn.innerText = "> " + animName.toUpperCase();
+                                btn.onclick = () => sendCommand({ type: 'play_anim', animName: animName });
+                                customContainer.appendChild(btn);
+                            });
+                        } else {
+                            customContainer.innerHTML = '<p style="font-size:12px; color:var(--jarvis-dark);">NO KINEMATICS FOUND.</p>';
+                        }
+                    }
+                }
+            } catch(e) {}
+        };
+
+        function sendCommand(cmd) {
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify(cmd));
+            }
+        }
+
+        document.querySelectorAll('.state-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                sendCommand({ type: "state", state: btn.dataset.state });
+            });
+        });
+
+        const savedPersonality = localStorage.getItem('ugi_personality') || 'Jarvis';
+        
+        function setPersonalityUI(mode) {
+            document.querySelectorAll('.personality-btn').forEach(b => {
+                if (b.dataset.mode === mode) {
+                    b.classList.add('primary');
+                } else {
+                    b.classList.remove('primary');
+                }
+            });
+        }
+
+        document.querySelectorAll('.personality-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.dataset.mode;
+                localStorage.setItem('ugi_personality', mode);
+                sendCommand({ type: "personality", mode: mode });
+                setPersonalityUI(mode);
+            });
+        });
+        
+        setPersonalityUI(savedPersonality);
+
+        document.querySelectorAll('.emotion-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                sendCommand({ type: "emotion", state: btn.dataset.emotion });
+            });
+        });
+
+        const scaleSlider = document.getElementById('scale-slider');
+        const scaleVal = document.getElementById('scale-val');
+        scaleSlider.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            scaleVal.innerText = val.toFixed(2);
+            sendCommand({ type: "avatar_scale", scale: val });
+        });
+
+        document.getElementById('btn-mic').addEventListener('click', () => {
+            const btn = document.getElementById('btn-mic');
+            if (btn.innerText.includes('SENSORS')) {
+                btn.innerText = 'DISENGAGE SENSORS';
+                btn.style.borderColor = 'var(--jarvis-blue)';
+                btn.style.color = 'var(--jarvis-blue)';
+                sendCommand({ type: "state", state: "LISTENING" });
+            } else {
+                btn.innerText = 'ENGAGE AUDIO SENSORS';
+                btn.style.borderColor = 'var(--jarvis-red)';
+                btn.style.color = 'var(--jarvis-red)';
+                sendCommand({ type: "state", state: "IDLE" });
+            }
+        });
+
+        document.getElementById('btn-speak').addEventListener('click', async () => {
+            const input = document.getElementById('tts-input');
+            const text = input.value.trim();
+            if (text) {
+                const mode = localStorage.getItem('ugi_personality') || 'Jarvis';
+                const lang = document.getElementById('lang-select').value;
+                const btn = document.getElementById('btn-speak');
+                btn.innerText = 'PROCESSING...';
+                sendCommand({ type: "state", state: "THINKING" });
+                
+                try {
+                    const res = await fetch('/api/chat', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ message: text, personality: mode, language: lang })
+                    });
+                    const data = await res.json();
+                    sendCommand({ type: "speak", text: data.reply, audio_base64: data.audio_base64, language: lang });
+                } catch(e) {
+                    sendCommand({ type: "speak", text: "UPLINK FAILURE.", language: "English" });
+                }
+                
+                btn.innerText = 'TRANSMIT';
+                input.value = "";
+            }
+        });
+
+        // Add Event Listener for Scale Slider
+        document.getElementById('scale-slider').addEventListener('input', (e) => {
+            const val = e.target.value;
+            document.getElementById('scale-val').innerText = parseFloat(val).toFixed(2);
+            sendCommand({ type: "avatar_scale", scale: parseFloat(val) });
+        });
+
+        // Add Event Listeners for Rotation and Position Sliders
+        document.getElementById('rot-slider').addEventListener('input', (e) => {
+            const val = e.target.value;
+            document.getElementById('rot-val').innerText = val;
+            sendCommand({ type: "avatar_rot", rot: parseFloat(val) });
+        });
+
+        document.getElementById('posx-slider').addEventListener('input', (e) => {
+            const val = e.target.value;
+            document.getElementById('posx-val').innerText = parseFloat(val).toFixed(2);
+            sendCommand({ type: "avatar_posx", posx: parseFloat(val) });
+        });
+
+        document.getElementById('posy-slider').addEventListener('input', (e) => {
+            const val = e.target.value;
+            document.getElementById('posy-val').innerText = parseFloat(val).toFixed(2);
+            sendCommand({ type: "avatar_posy", posy: parseFloat(val) });
+        });
+
+        // Add Event Listener for Manual Pose Input
+        document.getElementById('btn-pose-execute').addEventListener('click', () => {
+            const poseName = document.getElementById('pose-input').value.trim();
+            if (poseName) {
+                sendCommand({ type: 'play_anim', animName: poseName });
+            }
+        });
+        
+        document.getElementById('pose-input').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                document.getElementById('btn-pose-execute').click();
+            }
+        });
+
+        document.getElementById('btn-speak').addEventListener('click', async () => {
+            const input = document.getElementById('tts-input');
+            const text = input.value.trim();
+            if (text) {
+                const btn = document.getElementById('btn-speak');
+                btn.innerText = 'TRANSMITTING...';
+                
+                const mode = document.getElementById('persona-select').value;
+                const lang = document.getElementById('language-select').value;
+                
+                try {
+                    const res = await fetch('/api/chat', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ message: text, personality: mode, language: lang })
+                    });
+                    const data = await res.json();
+                    sendCommand({ type: "speak", text: data.reply, audio_base64: data.audio_base64, language: lang });
+                } catch(e) {
+                    sendCommand({ type: "speak", text: "UPLINK FAILURE.", language: "English" });
+                }
+                
+                btn.innerText = 'TRANSMIT';
+                input.value = "";
+            }
+        });
+
+        // Add enter key support for input
+        document.getElementById('tts-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') document.getElementById('btn-speak').click();
+        });
+
+        document.getElementById('btn-refresh-memory').addEventListener('click', async () => {
+            const display = document.getElementById('memory-display');
+            display.innerHTML = 'ACCESSING SECURE DATABASE...';
+            try {
+                const res = await fetch('/api/memory');
+                const data = await res.json();
+                
+                let html = '<strong style="color:var(--neon-blue);">PREF_MATRIX:</strong><br>';
+                for (const [k, v] of Object.entries(data.preferences)) {
+                    html += `> ${k}: ${v}<br>`;
+                }
+                
+                html += '<br><strong style="color:var(--neon-blue);">ACTIVE_THREADS:</strong><br>';
+                if (data.tasks.length === 0) {
+                    html += '<span style="color:var(--text-dim);">NO ACTIVE THREADS.</span><br>';
+                } else {
+                    data.tasks.forEach(t => {
+                        html += `<div style="display:flex; justify-content:space-between; margin-bottom:4px; border-bottom:1px solid var(--text-dim); padding-bottom:4px;">
+                                    <span>> ${t.name}</span>
+                                    <button onclick="window.completeTask(${t.id})" class="btn" style="padding:2px 8px; font-size:10px;">PURGE</button>
+                                 </div>`;
+                    });
+                }
+                
+                html += '<br><strong style="color:var(--neon-blue);">SYSTEM_LOGS:</strong><br>';
+                data.summaries.forEach(s => {
+                    html += `<em style="color:var(--text-dim);">${s.date}</em>: ${s.summary}<br>`;
+                });
+                
+                display.innerHTML = html || 'NO DATA FOUND.';
+            } catch(e) {
+                display.innerHTML = '<span style="color:var(--danger);">DATABASE OFFLINE.</span>';
+            }
+        });
+
+        document.getElementById('btn-summarize').addEventListener('click', async () => {
+            const display = document.getElementById('memory-display');
+            display.innerHTML = 'RUNNING HEURISTICS...';
+            try {
+                const res = await fetch('/api/summarize_day', { method: 'POST' });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    display.innerHTML = '<strong style="color:var(--neon-blue);">HEURISTICS COMPLETE:</strong><br>' + data.summary;
+                } else {
+                    display.innerHTML = '<span style="color:var(--danger);">ERR: ' + data.message + '</span>';
+                }
+            } catch(e) {
+                display.innerHTML = '<span style="color:var(--danger);">ANALYSIS FAILED.</span>';
+            }
+        });
+
+        window.completeTask = async function(taskId) {
+            try {
+                await fetch(`/api/complete_task/${taskId}`, { method: 'POST' });
+                document.getElementById('btn-refresh-memory').click();
+            } catch(e) {}
+        };
+
+        async function fetchAvatars() {
+            try {
+                const res = await fetch('/api/avatars');
+                const data = await res.json();
+                const select = document.getElementById('avatar-select');
+                select.innerHTML = '';
+                if (data.avatars.length === 0) {
+                    select.innerHTML = '<option value="">NO ASSETS</option>';
+                    return;
+                }
+                data.avatars.forEach(avatar => {
+                    const opt = document.createElement('option');
+                    opt.value = `/assets/${avatar}`;
+                    opt.innerText = avatar;
+                    select.appendChild(opt);
+                });
+            } catch (e) {}
+        }
+        fetchAvatars();
+
+        document.getElementById('btn-load-avatar').addEventListener('click', () => {
+            const select = document.getElementById('avatar-select');
+            if (select.value) {
+                sendCommand({ type: "load_avatar", url: select.value });
+            }
+        });
+
+        document.getElementById('btn-upload').addEventListener('click', async () => {
+            const fileInput = document.getElementById('avatar-upload');
+            const status = document.getElementById('upload-status');
+            if (fileInput.files.length === 0) {
+                status.innerText = "NO FILE SELECTED.";
+                status.style.color = "var(--danger)";
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append("file", fileInput.files[0]);
+
+            status.innerText = "UPLOADING...";
+            status.style.color = "var(--neon-blue)";
+
+            try {
+                const res = await fetch('/api/upload_avatar', { method: 'POST', body: formData });
+                if (res.ok) {
+                    status.innerText = "UPLOAD SECURE.";
+                    status.style.color = "var(--success)";
+                    await fetchAvatars();
+                } else {
+                    status.innerText = "UPLOAD FAILED.";
+                    status.style.color = "var(--danger)";
+                }
+            } catch (e) {
+                status.innerText = "UPLINK ERROR.";
+                status.style.color = "var(--danger)";
+            }
+        });
+
+        // New Environment Controls
+        document.getElementById('btn-wireframe').addEventListener('click', () => {
+            sendCommand({ type: "toggle_wireframe" });
+        });
+
+        document.getElementById('light-slider').addEventListener('input', (e) => {
+            const val = e.target.value;
+            document.getElementById('light-val').innerText = parseFloat(val).toFixed(1);
+            sendCommand({ type: "light_intensity", value: parseFloat(val) });
+        });
+
+        document.getElementById('btn-camera-on').addEventListener('click', async () => {
+            try {
+                await fetch('/api/camera', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ON' }) });
+            } catch(e) {}
+        });
+
+        document.getElementById('btn-camera-off').addEventListener('click', async () => {
+            try {
+                await fetch('/api/camera', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'OFF' }) });
+            } catch(e) {}
+        });
+
+        document.getElementById('btn-learn-face').addEventListener('click', async () => {
+            const nameInput = document.getElementById('new-face-name').value;
+            if (!nameInput) {
+                alert("INPUT TARGET ID FIRST.");
+                return;
+            }
+            try {
+                const res = await fetch('/api/learn_face', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nameInput }) });
+                const data = await res.json();
+                if (data.status === "success") {
+                    alert("TARGET ENCODED SECURELY.");
+                    document.getElementById('new-face-name').value = "";
+                } else {
+                    alert("ERR: " + data.message);
+                }
+            } catch(e) {}
+        });
+
+        // App Launchers
+        document.querySelectorAll('.exec-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                btn.style.backgroundColor = "var(--jarvis-blue)";
+                btn.style.color = "#000";
+                setTimeout(() => { btn.style.backgroundColor = "transparent"; btn.style.color = "var(--jarvis-blue)"; }, 300);
+                
+                try {
+                    await fetch('/api/launch_app', { 
+                        method: 'POST', 
+                        headers: { 'Content-Type': 'application/json' }, 
+                        body: JSON.stringify({ app: btn.dataset.app }) 
+                    });
+                } catch(e) {}
+            });
+        });
+
+        setInterval(async () => {
+            const aiVal = document.getElementById('stat-ai-val');
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                aiVal.innerHTML = '<span class="indicator status-on"></span>ONLINE';
+                aiVal.style.color = 'var(--jarvis-blue)';
+            } else {
+                aiVal.innerHTML = '<span class="indicator status-off"></span>OFFLINE';
+                aiVal.style.color = 'var(--jarvis-red)';
+            }
+
+            const agentVal = document.getElementById('stat-agent-val');
+            const currentMode = localStorage.getItem('ugi_personality') || 'JARVIS';
+            agentVal.innerHTML = `<span class="indicator status-blue"></span>${currentMode.toUpperCase()}`;
+
+            const voiceVal = document.getElementById('stat-voice-val');
+            if (window.speechSynthesis && window.speechSynthesis.getVoices().length > 0) {
+                voiceVal.innerHTML = '<span class="indicator status-on"></span>READY';
+                voiceVal.style.color = 'var(--jarvis-blue)';
+            } else {
+                voiceVal.innerHTML = '<span class="indicator status-warn"></span>SYNCING';
+                voiceVal.style.color = 'var(--jarvis-orange)';
+            }
+            
+            try {
+                const res = await fetch('/api/vision_status');
+                const data = await res.json();
+                const visionVal = document.getElementById('stat-vision-val');
+                if (data.is_running) {
+                    visionVal.innerHTML = '<span class="indicator status-on"></span>ACTIVE';
+                    visionVal.style.color = 'var(--jarvis-blue)';
+                } else {
+                    visionVal.innerHTML = '<span class="indicator status-off"></span>OFFLINE';
+                    visionVal.style.color = 'var(--jarvis-red)';
+                }
+            } catch(e) {}
+        }, 1000);
+
+    </script>
+</body>
+</html>

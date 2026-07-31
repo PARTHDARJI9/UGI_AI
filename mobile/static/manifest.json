@@ -1,0 +1,16 @@
+{
+  "name": "UGI NEXUS Command Center",
+  "short_name": "UGI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#030712",
+  "theme_color": "#00f3ff",
+  "icons": [
+    {
+      "src": "/assets/avatar_base.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
