@@ -4,14 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from core.pipeline.state_manager import StateManager, AssistantState
 from core.pipeline.audio_queue import AudioQueueSystem
-from core.wakeword.wakeword_engine import WakeWordEngine
-from voice.stt_engine import StreamingSTT
-from voice.tts_engine import StreamingTTS
-from core.ai_engine.ai_engine import AIBrain
-from automation.pc_control import PCController
 from logs.logger import logger
-from core.vision.proactive_observer import ProactiveObserver
-from core.vision.posture_monitor import PostureMonitor
+import re
+import json
 import re
 import json
 
@@ -30,6 +25,16 @@ class PipelineManager:
                 self.state_manager.register_persona_callback(self.ui.on_persona_changed)
             
         logger.info("Initializing Pipeline Modules...")
+        
+        # Lazy imports to dramatically speed up startup time
+        from voice.stt_engine import StreamingSTT
+        from voice.tts_engine import StreamingTTS
+        from core.ai_engine.ai_engine import AIBrain
+        from core.wakeword.wakeword_engine import WakeWordEngine
+        from core.vision.proactive_observer import ProactiveObserver
+        from core.vision.posture_monitor import PostureMonitor
+        from core.vision.face_security import FaceSecurityManager
+        
         self.stt = StreamingSTT(self.state_manager, self.audio_queue)
         self.tts = StreamingTTS(self.state_manager, self.audio_queue)
         
@@ -48,9 +53,14 @@ class PipelineManager:
             self.proactive_observer = None
             
         if settings.ENABLE_VISION:
-            self.posture_monitor = PostureMonitor(self, interval=900) # 15 minutes
+            self.posture_monitor = PostureMonitor(self, interval=900)
         else:
             self.posture_monitor = None
+            
+        if getattr(settings, 'ENABLE_FACE_AUTH', False):
+            self.face_security = FaceSecurityManager.get_instance()
+        else:
+            self.face_security = None
 
     def start(self):
         """Starts the pipeline listening loop."""
@@ -86,6 +96,8 @@ class PipelineManager:
             self.proactive_observer.start()
         if self.posture_monitor:
             self.posture_monitor.start()
+        if hasattr(self, 'face_security'):
+            self.face_security.start()
 
     def on_wake_word_detected(self):
         """Triggered by Porcupine in background thread. Safely transitions state."""
@@ -422,8 +434,10 @@ class PipelineManager:
             self.wakeword.stop()
         if hasattr(self, 'stt'):
             self.stt.stop()
-        if hasattr(self, 'proactive_observer'):
+        if hasattr(self, 'proactive_observer') and self.proactive_observer:
             self.proactive_observer.stop()
-        if hasattr(self, 'posture_monitor'):
+        if hasattr(self, 'posture_monitor') and self.posture_monitor:
             self.posture_monitor.stop()
+        if hasattr(self, 'face_security') and self.face_security:
+            self.face_security.stop()
         logger.info("PipelineManager stopped.")
