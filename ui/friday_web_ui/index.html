@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>F.R.I.D.A.Y. AI</title>
+    <!-- LiveKit JS Client -->
+    <script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #050505;
+            color: #00ffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #orb-container {
+            position: relative;
+            width: 200px;
+            height: 200px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+
+        #orb {
+            width: 150px;
+            height: 150px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #00ffff 10%, #0088ff 50%, transparent 80%);
+            box-shadow: 0 0 40px #00ffff, inset 0 0 40px #0088ff;
+            transition: all 0.2s ease-in-out;
+            animation: pulse 2s infinite ease-in-out;
+        }
+
+        .listening {
+            animation: pulse-fast 0.8s infinite ease-in-out !important;
+            box-shadow: 0 0 80px #00ffff, inset 0 0 60px #ffffff !important;
+        }
+
+        .speaking {
+            animation: speak 0.5s infinite alternate ease-in-out !important;
+            background: radial-gradient(circle, #ffffff 10%, #00ffff 60%, transparent 90%) !important;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+
+        @keyframes pulse-fast {
+            0% { transform: scale(0.9); }
+            50% { transform: scale(1.1); box-shadow: 0 0 60px #00ffff; }
+            100% { transform: scale(0.9); }
+        }
+
+        @keyframes speak {
+            0% { transform: scale(1); box-shadow: 0 0 40px #00ffff; }
+            100% { transform: scale(1.15); box-shadow: 0 0 100px #00ffff; }
+        }
+
+        #status {
+            margin-top: 40px;
+            font-size: 1.2rem;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            text-shadow: 0 0 10px #00ffff;
+        }
+
+        #controls {
+            margin-top: 20px;
+        }
+
+        button {
+            background: transparent;
+            border: 1px solid #00ffff;
+            color: #00ffff;
+            padding: 10px 20px;
+            font-size: 1rem;
+            border-radius: 20px;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.3s;
+        }
+
+        button:hover {
+            background: #00ffff;
+            color: #000;
+            box-shadow: 0 0 15px #00ffff;
+        }
+        
+        audio {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="orb-container" onclick="toggleConnection()">
+        <div id="orb"></div>
+    </div>
+
+    <div id="status">System Offline</div>
+    
+    <div id="controls">
+        <button id="connectBtn" onclick="toggleConnection()">Initialize F.R.I.D.A.Y.</button>
+    </div>
+
+    <div id="audio-elements"></div>
+
+    <script>
+        let currentRoom = null;
+        let isConnected = false;
+        const orb = document.getElementById('orb');
+        const statusText = document.getElementById('status');
+        const connectBtn = document.getElementById('connectBtn');
+        const audioContainer = document.getElementById('audio-elements');
+
+        async function toggleConnection() {
+            if (isConnected) {
+                disconnect();
+            } else {
+                connect();
+            }
+        }
+
+        async function connect() {
+            try {
+                statusText.innerText = "Authenticating...";
+                connectBtn.innerText = "Connecting...";
+                
+                // Fetch Token from Backend
+                const response = await fetch('/friday/token?participant_name=User');
+                const data = await response.json();
+                
+                if (data.status !== "success") {
+                    statusText.innerText = "Auth Failed: " + data.message;
+                    connectBtn.innerText = "Retry";
+                    return;
+                }
+
+                const room = new LivekitClient.Room({
+                    adaptiveStream: true,
+                    dynacast: true,
+                });
+
+                currentRoom = room;
+
+                // Event Listeners
+                room.on(LivekitClient.RoomEvent.Connected, () => {
+                    statusText.innerText = "F.R.I.D.A.Y. Online";
+                    connectBtn.innerText = "Disconnect";
+                    orb.classList.add('listening');
+                    isConnected = true;
+                    
+                    // Publish local mic
+                    room.localParticipant.setMicrophoneEnabled(true);
+                });
+
+                room.on(LivekitClient.RoomEvent.Disconnected, () => {
+                    resetUI();
+                });
+
+                room.on(LivekitClient.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+                    if (track.kind === LivekitClient.Track.Kind.Audio) {
+                        const audioElement = track.attach();
+                        audioContainer.appendChild(audioElement);
+                        
+                        // F.R.I.D.A.Y. is speaking
+                        orb.classList.remove('listening');
+                        orb.classList.add('speaking');
+                        statusText.innerText = "F.R.I.D.A.Y. Speaking...";
+                        
+                        // Detect when audio stops to revert to listening state
+                        audioElement.addEventListener('pause', () => {
+                            orb.classList.remove('speaking');
+                            orb.classList.add('listening');
+                            statusText.innerText = "Listening...";
+                        });
+                        audioElement.addEventListener('playing', () => {
+                            orb.classList.add('speaking');
+                            orb.classList.remove('listening');
+                            statusText.innerText = "F.R.I.D.A.Y. Speaking...";
+                        });
+                    }
+                });
+
+                room.on(LivekitClient.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+                    track.detach();
+                    orb.classList.remove('speaking');
+                    orb.classList.add('listening');
+                    statusText.innerText = "Listening...";
+                });
+
+                await room.connect(data.url, data.token);
+
+            } catch (error) {
+                console.error("Connection Error:", error);
+                statusText.innerText = "Connection Failed";
+                resetUI();
+            }
+        }
+
+        function disconnect() {
+            if (currentRoom) {
+                currentRoom.disconnect();
+            }
+            resetUI();
+        }
+
+        function resetUI() {
+            isConnected = false;
+            statusText.innerText = "System Offline";
+            connectBtn.innerText = "Initialize F.R.I.D.A.Y.";
+            orb.className = "";
+            currentRoom = null;
+            audioContainer.innerHTML = '';
+        }
+    </script>
+</body>
+</html>

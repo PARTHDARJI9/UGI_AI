@@ -17,6 +17,7 @@ class KnowledgeManager:
         os.makedirs(self.chroma_db_dir, exist_ok=True)
         
         self.collection = None
+        self.memory_collection = None
         self.client = None
         self._init_lock = threading.Lock()
         self._is_initialized = False
@@ -40,11 +41,16 @@ class KnowledgeManager:
                     name="offline_kb",
                     embedding_function=self.sentence_transformer_ef
                 )
+                self.memory_collection = self.client.get_or_create_collection(
+                    name="conversational_memory",
+                    embedding_function=self.sentence_transformer_ef
+                )
                 logger.info("[KnowledgeBase] ChromaDB initialized successfully.")
                 self._is_initialized = True
             except Exception as e:
                 logger.error(f"[KnowledgeBase] Failed to initialize ChromaDB: {e}")
                 self.collection = None
+                self.memory_collection = None
 
     def refresh_knowledge_base(self):
         """Wipes the existing vector DB and re-indexes everything from scratch."""
@@ -111,33 +117,61 @@ class KnowledgeManager:
             logger.error(f"[KnowledgeBase] Error refreshing KB: {e}")
             return f"Error refreshing knowledge: {e}"
 
-    def build_context(self, query: str, n_results: int = 3) -> str:
-        """Performs semantic search and formats results for the LLM prompt."""
+    def add_memory(self, fact: str):
+        """Upserts a new long-term conversational memory fact into ChromaDB."""
         self._ensure_initialized()
-        if not self.collection:
-            return ""
-            
+        if not self.memory_collection:
+            return
+        
         try:
-            results = self.collection.query(
-                query_texts=[query],
-                n_results=n_results
+            memory_id = f"mem_{uuid.uuid4().hex[:12]}"
+            self.memory_collection.add(
+                documents=[fact],
+                ids=[memory_id],
+                metadatas=[{"source": "Conversational Memory", "type": "fact"}]
             )
-            
-            if not results or not results['documents'] or not results['documents'][0]:
-                return ""
-                
-            docs = results['documents'][0]
-            metas = results['metadatas'][0] if results.get('metadatas') and results['metadatas'][0] else [{}] * len(docs)
-            
-            context_blocks = []
-            for doc, meta in zip(docs, metas):
-                source = meta.get('source', 'Unknown Source')
-                context_blocks.append(f"[{source}]: {doc}")
-                
-            return "\n\n".join(context_blocks)
-            
+            logger.info(f"[KnowledgeBase] Added long-term memory: {fact}")
         except Exception as e:
-            logger.error(f"[KnowledgeBase] Error building context: {e}")
-            return ""
+            logger.error(f"[KnowledgeBase] Error adding memory to ChromaDB: {e}")
+
+    def build_context(self, query: str, n_results: int = 3) -> str:
+        """Performs semantic search across both Offline KB and Conversational Memory."""
+        self._ensure_initialized()
+        
+        context_blocks = []
+        
+        # 1. Query Conversational Memory
+        if self.memory_collection:
+            try:
+                mem_results = self.memory_collection.query(
+                    query_texts=[query],
+                    n_results=n_results
+                )
+                if mem_results and mem_results['documents'] and mem_results['documents'][0]:
+                    docs = mem_results['documents'][0]
+                    metas = mem_results['metadatas'][0] if mem_results.get('metadatas') and mem_results['metadatas'][0] else [{}] * len(docs)
+                    for doc, meta in zip(docs, metas):
+                        source = meta.get('source', 'Memory')
+                        context_blocks.append(f"[{source}]: {doc}")
+            except Exception as e:
+                logger.error(f"[KnowledgeBase] Error querying conversational memory: {e}")
+
+        # 2. Query Offline KB
+        if self.collection:
+            try:
+                kb_results = self.collection.query(
+                    query_texts=[query],
+                    n_results=n_results
+                )
+                if kb_results and kb_results['documents'] and kb_results['documents'][0]:
+                    docs = kb_results['documents'][0]
+                    metas = kb_results['metadatas'][0] if kb_results.get('metadatas') and kb_results['metadatas'][0] else [{}] * len(docs)
+                    for doc, meta in zip(docs, metas):
+                        source = meta.get('source', 'Offline KB')
+                        context_blocks.append(f"[{source}]: {doc}")
+            except Exception as e:
+                logger.error(f"[KnowledgeBase] Error querying offline KB: {e}")
+                
+        return "\n\n".join(context_blocks)
 
 knowledge_manager = KnowledgeManager()

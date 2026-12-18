@@ -1,20 +1,31 @@
-import chromadb
-from chromadb.config import Settings
 import os
 from datetime import datetime
 import uuid
+import threading
 
 # Define path for ChromaDB storage
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ugi_vectordb")
 
-# Initialize persistent ChromaDB client
-client = chromadb.PersistentClient(path=DB_PATH)
+# Global variables for lazy loading
+_client = None
+_collection = None
+_init_lock = threading.Lock()
 
-# Get or create collection
-collection = client.get_or_create_collection(
-    name="ugi_long_term_memory",
-    metadata={"hnsw:space": "cosine"} # cosine similarity is good for text embeddings
-)
+def _get_collection():
+    global _client, _collection
+    if _collection is not None:
+        return _collection
+    
+    with _init_lock:
+        if _collection is not None:
+            return _collection
+        import chromadb
+        _client = chromadb.PersistentClient(path=DB_PATH)
+        _collection = _client.get_or_create_collection(
+            name="ugi_long_term_memory",
+            metadata={"hnsw:space": "cosine"}
+        )
+        return _collection
 
 def store_memory(text: str, metadata: dict = None):
     """
@@ -32,6 +43,7 @@ def store_memory(text: str, metadata: dict = None):
     metadata["timestamp"] = datetime.now().isoformat()
     
     try:
+        collection = _get_collection()
         collection.add(
             documents=[text],
             metadatas=[metadata],
@@ -50,6 +62,7 @@ def retrieve_context(query: str, n_results: int = 3) -> str:
         return ""
         
     try:
+        collection = _get_collection()
         results = collection.query(
             query_texts=[query],
             n_results=n_results
@@ -83,6 +96,7 @@ def get_memory_stats():
     Returns statistics about the vector database.
     """
     try:
+        collection = _get_collection()
         count = collection.count()
         return {"total_memories": count}
     except Exception as e:

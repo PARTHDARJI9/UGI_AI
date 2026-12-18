@@ -1,0 +1,9 @@
+{
+  "id": "home_assistant",
+  "name": "Home Assistant Integration",
+  "version": "1.0.0",
+  "description": "Controls smart devices, lights, switches, and fans via Home Assistant",
+  "author": "UGI Team",
+  "permissions": ["network"]
+}
+

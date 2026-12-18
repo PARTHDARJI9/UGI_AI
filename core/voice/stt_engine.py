@@ -1,93 +1,237 @@
 import os
-import json
+import threading
 import time
 import math
 import struct
-import threading
+import numpy as np
 import sounddevice as sd
 from typing import Callable, Optional
 from logs.logger import logger
 
 class STTEngine:
-    def __init__(self, model_path: str = "models/vosk-model-small-en-us-0.15"):
-        self.model_path = model_path
+    def __init__(self):
+        # Configuration from .env or defaults
+        self.model_size = os.getenv("STT_MODEL", "small")
+        self.device = os.getenv("STT_DEVICE", "cpu")
+        self.compute_type = os.getenv("STT_COMPUTE_TYPE", "int8")
+        
         self.model = None
-        self.recognizer = None
         self._is_listening = False
         self._thread: Optional[threading.Thread] = None
         
         # Audio Config
         self.samplerate = 16000
-        self.blocksize = 8000
+        self.blocksize = 8000 # 0.5s blocks
         
         # Noise Filter Config
-        self.noise_threshold = 100 # RMS threshold
-        self.silence_limit = 5.0   # 5 seconds of silence stops listening
+        self.noise_threshold = 200 # RMS threshold
+        self.silence_limit = 2.0   # 2 seconds of silence finishes the sentence
+        self.max_recording_time = 15.0 # Stop recording after 15 seconds max
 
     def _load_model(self):
-        try:
-            from vosk import Model, KaldiRecognizer
-            if not os.path.exists(self.model_path):
-                logger.warning(f"[STTEngine] Model not found at {self.model_path}. Please download Vosk model.")
-                return False
-                
-            logger.info("[STTEngine] Loading Vosk Offline Model...")
-            self.model = Model(self.model_path)
-            self.recognizer = KaldiRecognizer(self.model, self.samplerate)
-            logger.info("[STTEngine] Vosk STT Ready.")
+        """Initialize faster-whisper only once to save RAM and CPU overhead."""
+        if self.model is not None:
             return True
+            
+        try:
+            logger.info(f"[STTEngine] Loading Faster-Whisper '{self.model_size}' on {self.device} ({self.compute_type})...")
+            from faster_whisper import WhisperModel
+            self.model = WhisperModel(self.model_size, device=self.device, compute_type=self.compute_type)
+            logger.info("[STTEngine] Faster-Whisper loaded successfully.")
+            return True
+        except ImportError:
+            logger.error("[STTEngine] faster-whisper not installed. Run: pip install faster-whisper")
+            return False
         except Exception as e:
             logger.error(f"[STTEngine] Failed to load model: {e}")
             return False
 
-    def _calculate_rms(self, audio_data: bytes) -> float:
+    def _calculate_rms(self, audio_chunk: np.ndarray) -> float:
         """Simple Noise Filter (RMS Calculation)."""
-        count = len(audio_data) / 2
-        format = "%dh" % (count)
-        shorts = struct.unpack(format, audio_data)
-        sum_squares = 0.0
-        for sample in shorts:
-            n = sample * (1.0 / 32768.0)
-            sum_squares += n * n
-        return math.sqrt(sum_squares / count) * 32768.0
+        audio_int32 = audio_chunk.astype(np.int32)
+        return float(np.sqrt(np.mean(audio_int32 * audio_int32)))
 
     def listen_continuously(self, callback: Callable[[str], None]):
-        """Continuous listening loop after Wake Word triggers."""
-        if not self.model and not self._load_model():
+        """Continuous listening loop capturing audio chunks for Whisper."""
+        if not self._load_model():
+            logger.error("[STTEngine] Cannot start listening without STT model.")
             return
             
         self._is_listening = True
-        logger.info("[STTEngine] 🎤 Continuous Listening Started...")
+        logger.info("[STTEngine] 🎤 Listening Started (Faster-Whisper)...")
         
+        speech_buffer = []
+        is_speaking = False
         last_voice_time = time.time()
+        start_speak_time = 0
         
         try:
-            with sd.RawInputStream(samplerate=self.samplerate, blocksize=self.blocksize, dtype='int16',
-                                channels=1) as stream:
+            with sd.InputStream(samplerate=self.samplerate, blocksize=self.blocksize, dtype='int16', channels=1) as stream:
                 while self._is_listening:
-                    data, _ = stream.read(self.blocksize)
-                    audio_bytes = bytes(data)
+                    pcm, overflowed = stream.read(self.blocksize)
+                    audio_chunk = pcm.flatten()
                     
-                    rms = self._calculate_rms(audio_bytes)
-                    if rms < self.noise_threshold:
-                        # Noise Gate: Drop frame if too quiet
-                        if time.time() - last_voice_time > self.silence_limit:
-                            logger.info("[STTEngine] Silence detected. Stopping continuous listen.")
-                            break
-                        continue
+                    rms = self._calculate_rms(audio_chunk)
+                    
+                    if rms > self.noise_threshold:
+                        if not is_speaking:
+                            is_speaking = True
+                            start_speak_time = time.time()
+                            logger.info("[STTEngine] Speech detected, capturing...")
+                        last_voice_time = time.time()
+                        speech_buffer.append(audio_chunk)
+                    elif is_speaking:
+                        speech_buffer.append(audio_chunk)
                         
-                    last_voice_time = time.time()
-                    
-                    if self.recognizer.AcceptWaveform(audio_bytes):
-                        result = json.loads(self.recognizer.Result())
-                        text = result.get("text", "").strip()
-                        if text:
-                            logger.info(f"[STTEngine] 🗣️ Command Recognized: '{text}'")
-                            callback(text)
+                        # Stop if silent for silence_limit or max time reached
+                        if time.time() - last_voice_time > self.silence_limit or (time.time() - start_speak_time) > self.max_recording_time:
+                            # Process transcription
+                            if len(speech_buffer) > 2: # At least 1 second of audio
+                                self._process_transcription(speech_buffer, callback)
                             
+                            # Reset for next sentence
+                            speech_buffer = []
+                            is_speaking = False
+                            
+                    else:
+                        # Drop frame if too quiet and not already speaking
+                        pass
+                        
         except Exception as e:
             logger.error(f"[STTEngine] Error in listening loop: {e}")
             
         self._is_listening = False
+        logger.info("[STTEngine] Listening Stopped.")
+
+    def _process_transcription(self, speech_buffer: list, callback: Callable[[str], None]):
+        """Transcribe a buffered audio segment using faster-whisper."""
+        try:
+            # Concatenate chunks
+            raw_audio = np.concatenate(speech_buffer)
+            
+            # Whisper expects float32 audio mapped between -1 and 1
+            audio_float32 = raw_audio.astype(np.float32) / 32768.0
+            
+            # Run transcription
+            logger.info("[STTEngine] Transcribing audio buffer...")
+            segments, info = self.model.transcribe(audio_float32, beam_size=1)
+            
+            text = " ".join([segment.text for segment in segments]).strip()
+            
+            if text:
+                logger.info(f"[STTEngine] 🗣️ Detected ({info.language}): '{text}'")
+                # Route to pipeline
+                callback(text)
+            else:
+                logger.info("[STTEngine] Transcription empty (ignored).")
+                
+        except Exception as e:
+            logger.error(f"[STTEngine] Transcription failed: {e}")
+
+    def stop_listening(self):
+        """Signals the loop to stop."""
+        self._is_listening = False
+
+    def listen_and_transcribe(self, timeout=8, phrase_time_limit=14) -> str:
+        """Records microphone speech until silence is detected, then transcribes rapidly using faster-whisper."""
+        if not self._load_model():
+            logger.error("[STTEngine] Cannot transcribe without STT model.")
+            return ""
+
+        # Using state manager if injected, otherwise assume no interruption
+        is_interrupted = False
+        if hasattr(self, 'state_manager') and self.state_manager:
+            if hasattr(self.state_manager, 'is_interrupted'):
+                is_interrupted = self.state_manager.is_interrupted()
+        if is_interrupted:
+            return ""
+
+        logger.info("[STTEngine] Listening for user speech (High Sensitivity VAD active)...")
+        recorded_frames = []
+        is_recording = False
+        silence_frames = 0
+        start_time = time.time()
+        
+        # Audio config for VAD loop
+        energy_threshold = self.noise_threshold / 10.0 # Match VAD logic scale
+        pause_threshold_sec = 0.9
+        
+        try:
+            with sd.InputStream(samplerate=self.samplerate, channels=1, dtype='int16', blocksize=self.blocksize) as stream:
+                while True:
+                    if hasattr(self, 'state_manager') and self.state_manager and hasattr(self.state_manager, 'is_interrupted'):
+                        if self.state_manager.is_interrupted():
+                            return ""
+
+                    if time.time() - start_time > phrase_time_limit:
+                        break
+
+                    data, overflowed = stream.read(self.blocksize)
+                    audio_chunk = data.flatten()
+
+                    # Calculate energy (RMS)
+                    rms = self._calculate_rms(audio_chunk)
+
+                    if rms > self.noise_threshold:
+                        is_recording = True
+                        silence_frames = 0
+
+                    if is_recording:
+                        recorded_frames.append(audio_chunk)
+                        if rms <= self.noise_threshold:
+                            silence_frames += 1
+
+                        if silence_frames > int(self.samplerate / self.blocksize * pause_threshold_sec):
+                            break
+                    else:
+                        if time.time() - start_time > timeout:
+                            logger.info("[STTEngine] Listening timed out (No speech detected).")
+                            return ""
+
+            if not recorded_frames:
+                return ""
+
+            # Concatenate chunks
+            raw_audio = np.concatenate(recorded_frames)
+            
+            # Whisper expects float32 audio mapped between -1 and 1
+            audio_float32 = raw_audio.astype(np.float32) / 32768.0
+            
+            logger.info("[STTEngine] Transcribing audio buffer...")
+            segments, info = self.model.transcribe(audio_float32, beam_size=1)
+            
+            transcription = " ".join([segment.text for segment in segments]).strip()
+            
+            if transcription:
+                # Common phonetic corrections
+                corrected = transcription.lower().strip()
+                replacements = {
+                    "croat": "chrome",
+                    "crome": "chrome",
+                    "not bad": "notepad",
+                    "note pad": "notepad",
+                    "not pad": "notepad",
+                    "yuji": "ugi",
+                    "you gi": "ugi",
+                    "calculator": "calculator",
+                    "calc": "calculator",
+                    "code": "vs code",
+                    "visual studio": "vs code",
+                }
+                for old_w, new_w in replacements.items():
+                    corrected = corrected.replace(old_w, new_w)
+                    
+                logger.info(f"[STTEngine] 🗣️ Detected ({info.language}): '{corrected}'")
+                return corrected
+                
+            return ""
+
+        except Exception as e:
+            logger.error(f"[STTEngine] Recording/Transcription error: {e}")
+            return ""
+
+    def stop(self):
+        """Cleanup."""
+        self.stop_listening()
 
 stt_engine = STTEngine()

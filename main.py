@@ -1,13 +1,58 @@
+import os
+import sys
+
+# Force AI models and cache to be stored on F: Drive instead of C: Drive
+base_dir = os.path.dirname(os.path.abspath(__file__))
+cache_dir = os.path.join(base_dir, ".cache")
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["KMP_BLOCKTIME"] = "0"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["TORCH_NUM_THREADS"] = "1"
+os.environ["HF_HOME"] = os.path.join(cache_dir, "huggingface")
+os.environ["HUGGINGFACE_HUB_CACHE"] = os.path.join(cache_dir, "huggingface")
+os.environ["TORCH_HOME"] = os.path.join(cache_dir, "torch")
+os.environ["EASYOCR_MODULE_PATH"] = os.path.join(cache_dir, "easyocr")
+os.environ["SENTENCE_TRANSFORMERS_HOME"] = os.path.join(cache_dir, "sentence_transformers")
+
+# Set UGI process priority so Windows OS and other apps never lag
+try:
+    import psutil
+    p = psutil.Process()
+    p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+except Exception:
+    pass
+
 import threading
 import time
 from logs.logger import logger
 from memory.db_manager import db
 from core.config import settings
+import plugins.home_assistant_plugin
+
 
 def start_dashboard():
-    from admin_panel.server import app, socketio
+    import uvicorn
+    from fastapi import FastAPI
+    from admin_panel.server import admin_router
+    import socketio
+
+    # Create FastAPI app
+    app = FastAPI(title="UGI Admin Panel")
+    app.include_router(admin_router)
+    
+    from fastapi.staticfiles import StaticFiles
+    import os
+    static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_panel", "static")
+    assets_dir = os.path.join(static_dir, "assets")
+    if os.path.exists(assets_dir):
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    # We create a generic ASGI app for socketio if needed, but admin_router already defines websocket routes native to FastAPI.
     logger.info("Starting Admin Dashboard on port 5000...")
-    socketio.run(app, host='0.0.0.0', port=5000, debug=False, use_reloader=False)
+    uvicorn.run(app, host='0.0.0.0', port=5000, log_level="error", log_config=None)
 
 def start_voice_system():
     from core.voice.voice_coordinator import voice_coordinator
@@ -38,6 +83,16 @@ def main():
     # 4. Start Voice System in Background
     voice_thread = threading.Thread(target=start_voice_system, daemon=True)
     voice_thread.start()
+    
+    # 4a. Start LiveKit (F.R.I.D.A.Y.) Agent
+    def run_livekit_worker():
+        from core.voice.livekit_agent import start_livekit_agent
+        start_livekit_agent()
+        
+    if settings.get("LIVEKIT_URL") and settings.get("LIVEKIT_API_KEY"):
+        livekit_thread = threading.Thread(target=run_livekit_worker, daemon=True)
+        livekit_thread.start()
+        logger.info("F.R.I.D.A.Y. Real-time Voice Engine started.")
 
     # 4b. Start Cloud Client in Background
     if settings.get("UGI_CLOUD_URL") and settings.get("UGI_CLOUD_TOKEN"):
@@ -56,12 +111,40 @@ def main():
         except Exception as e:
             logger.error(f"Failed to start Cloud Sync Clients: {e}")
 
+    # 4c. Start Telegram Remote Controller
+    try:
+        import core.tools.ppt_exporter
+        import core.tools.pdf_compiler
+        from core.communication.telegram_controller import telegram_controller
+        telegram_controller.start()
+    except Exception as e:
+        logger.error(f"Failed to start Telegram Remote Controller: {e}")
+
     logger.info("UGI is fully ONLINE. Press Ctrl+Alt+Space to emergency stop.")
     
     # 5. Main Event Loop
+    import asyncio
+    
+    async def async_main_loop():
+        # Boot Agentic OS (Central Brain)
+        from core.orchestrator import orchestrator
+        from core.voice.tts_engine import tts_engine
+        
+        logger.info("Starting Central AI Orchestrator...")
+        await orchestrator.start()
+        await tts_engine.start()
+        
+        try:
+            while True:
+                await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            logger.info("Shutting down Orchestrator...")
+            await orchestrator.stop()
+
     try:
-        while True:
-            time.sleep(1)
+        asyncio.run(async_main_loop())
     except KeyboardInterrupt:
         logger.info("Shutting down UGI...")
 

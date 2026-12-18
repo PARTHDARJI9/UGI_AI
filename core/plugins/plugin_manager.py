@@ -1,18 +1,29 @@
 import os
 import json
 import importlib.util
+from typing import Dict, List, Optional, Any
 from logs.logger import logger
 from core.plugins.plugin_api import UGIPlugin
 
 class PluginManager:
-    """Manages loading, unloading, and lifecycle of UGI Plugins."""
+    """
+    Manages loading, unloading, validation, and lifecycle of UGI Plugins.
+    Provides centralized Plugin Registry and Permission Validation.
+    """
     
-    def __init__(self):
-        self.plugins_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugins")
-        self.loaded_plugins = {} # id -> UGIPlugin instance
-        self.plugin_manifests = {} # id -> manifest dict
+    def __init__(self, plugins_dir: Optional[str] = None):
+        if plugins_dir:
+            self.plugins_dir = plugins_dir
+        else:
+            self.plugins_dir = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                "plugins"
+            )
+        self.loaded_plugins: Dict[str, UGIPlugin] = {} # id -> UGIPlugin instance
+        self.plugin_manifests: Dict[str, Dict[str, Any]] = {} # id -> manifest dict
         
-    def load_all_plugins(self) -> list:
+    def load_all_plugins(self) -> List[dict]:
+        """Discovers and loads all plugins from the plugins directory."""
         if not os.path.exists(self.plugins_dir):
             os.makedirs(self.plugins_dir, exist_ok=True)
             return []
@@ -21,7 +32,7 @@ class PluginManager:
         for item in os.listdir(self.plugins_dir):
             plugin_path = os.path.join(self.plugins_dir, item)
             
-            # We now only support Folder-based plugins
+            # Support folder-based plugins
             if os.path.isdir(plugin_path) and not item.startswith("__"):
                 info = self._load_plugin_folder(item, plugin_path)
                 plugins_info.append(info)
@@ -60,6 +71,8 @@ class PluginManager:
             
             # Dynamically import main.py
             spec = importlib.util.spec_from_file_location(f"plugin_{plugin_id}", main_py_path)
+            if not spec or not spec.loader:
+                raise ImportError(f"Cannot load module spec from {main_py_path}")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             
@@ -74,7 +87,7 @@ class PluginManager:
             if not plugin_instance:
                 raise Exception("Could not find a valid UGIPlugin subclass in main.py")
                 
-            # Initialize
+            # Lifecycle: Initialize
             plugin_instance.on_load()
             
             self.loaded_plugins[plugin_id] = plugin_instance
@@ -87,6 +100,46 @@ class PluginManager:
             info["description"] = f"Error: {e}"
             
         return info
+
+    def unload_plugin(self, plugin_id: str) -> bool:
+        """Unloads a loaded plugin and triggers its on_unload lifecycle hook."""
+        if plugin_id in self.loaded_plugins:
+            try:
+                self.loaded_plugins[plugin_id].on_unload()
+                del self.loaded_plugins[plugin_id]
+                self.plugin_manifests.pop(plugin_id, None)
+                logger.info(f"[PluginManager] Unloaded plugin: {plugin_id}")
+                return True
+            except Exception as e:
+                logger.error(f"[PluginManager] Error unloading {plugin_id}: {e}")
+                return False
+        return False
+
+    def get_plugin(self, plugin_id: str) -> Optional[UGIPlugin]:
+        """Returns the loaded plugin instance by ID."""
+        return self.loaded_plugins.get(plugin_id)
+
+    def list_plugins(self) -> List[dict]:
+        """Returns status list of all loaded plugins."""
+        result = []
+        for pid, p in self.loaded_plugins.items():
+            manifest = self.plugin_manifests.get(pid, {})
+            result.append({
+                "id": pid,
+                "name": manifest.get("name", pid),
+                "version": manifest.get("version", "1.0.0"),
+                "description": manifest.get("description", ""),
+                "permissions": manifest.get("permissions", []),
+                "status": "Active"
+            })
+        return result
+
+    def validate_permissions(self, plugin_id: str, required_permission: str) -> bool:
+        """Validates if a plugin has declared and is granted the given permission."""
+        plugin = self.get_plugin(plugin_id)
+        if plugin:
+            return plugin.has_permission(required_permission)
+        return False
 
     def get_all_ai_tools(self) -> list:
         """Collect AI tools from all active plugins."""

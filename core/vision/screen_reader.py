@@ -7,11 +7,12 @@ class ScreenReader:
 
     def _init_reader(self):
         if not self.reader:
-            import easyocr
-            from logs.logger import logger
-            logger.info("Initializing EasyOCR...")
-            self.reader = easyocr.Reader(['en', 'hi']) # English + Hindi since Gujarati is not fully supported by EasyOCR yet natively
+            import os
+            base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            model_dir = os.path.join(base_dir, ".cache", "easyocr")
+            self.reader = easyocr.Reader(['en', 'hi'], model_storage_directory=model_dir) # English + Hindi stored on F: Drive
             logger.info("EasyOCR initialized.")
+
 
     def analyze_screen(self) -> str:
         self._init_reader()
@@ -39,6 +40,33 @@ class ScreenReader:
                 return text if text else "Nothing readable on screen."
         except Exception as e:
             logger.error(f"Failed to read screen: {e}")
+            return f"Error: {e}"
+            
+    def capture_screen_b64(self) -> str:
+        """Captures the screen and returns it as a base64 encoded string for Vision Models."""
+        try:
+            import mss
+            import cv2
+            import numpy as np
+            import base64
+            with mss.mss() as sct:
+                monitor = sct.monitors[1]
+                sct_img = sct.grab(monitor)
+                img = np.array(sct_img)
+                img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+                
+                # Compress image to save token bandwidth
+                scale_percent = 50 
+                width = int(img.shape[1] * scale_percent / 100)
+                height = int(img.shape[0] * scale_percent / 100)
+                dim = (width, height)
+                resized = cv2.resize(img, dim, interpolation=cv2.INTER_AREA)
+                
+                _, buffer = cv2.imencode('.jpg', resized, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+                img_b64 = base64.b64encode(buffer).decode('utf-8')
+                return f"data:image/jpeg;base64,{img_b64}"
+        except Exception as e:
+            logger.error(f"Failed to capture screen b64: {e}")
             return f"Error: {e}"
 
     def find_text_coordinates(self, target_text: str) -> tuple:

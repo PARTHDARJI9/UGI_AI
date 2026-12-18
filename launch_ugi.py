@@ -1,24 +1,66 @@
 import sys
 import os
 import traceback
+import io
+import psutil
+from core.utils.port_manager import free_port
 
-# Fix for pythonw.exe crash when stdout/stderr is None
-sys.stdout = open("ugi_stdout.log", "w", encoding="utf-8")
-sys.stderr = open("ugi_stderr.log", "w", encoding="utf-8")
+class SafeStream(io.StringIO):
+    def isatty(self):
+        return False
+    def write(self, s):
+        pass
+    def flush(self):
+        pass
 
-import traceback
+def _ensure_safe_stream(stream):
+    if stream is None or not hasattr(stream, 'isatty'):
+        return SafeStream()
+    try:
+        stream.isatty()
+        stream.flush()
+        return stream
+    except Exception:
+        return SafeStream()
+
+sys.stdout = _ensure_safe_stream(sys.stdout)
+sys.stderr = _ensure_safe_stream(sys.stderr)
 
 def global_exception_handler(exctype, value, tb):
     with open("fatal_crash.log", "w", encoding="utf-8") as f:
         traceback.print_exception(exctype, value, tb, file=f)
+    print("FATAL CRASH:", exctype, value)
+    traceback.print_exception(exctype, value, tb)
 sys.excepthook = global_exception_handler
 
 # Fast startup audio removed as per user request
 
-# Fix for 100% CPU Usage caused by OpenMP spin-waiting (Faster-Whisper / CTranslate2)
+# Fix for 100% CPU Usage caused by OpenMP / PyTorch / NumPy spin-waiting
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["KMP_BLOCKTIME"] = "0"
 os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["TORCH_NUM_THREADS"] = "1"
+
+# Force AI models and cache to be stored on F: Drive instead of C: Drive
+base_dir = os.path.dirname(os.path.abspath(__file__))
+cache_dir = os.path.join(base_dir, ".cache")
+os.environ["HF_HOME"] = os.path.join(cache_dir, "huggingface")
+os.environ["HUGGINGFACE_HUB_CACHE"] = os.path.join(cache_dir, "huggingface")
+os.environ["TORCH_HOME"] = os.path.join(cache_dir, "torch")
+os.environ["EASYOCR_MODULE_PATH"] = os.path.join(cache_dir, "easyocr")
+os.environ["SENTENCE_TRANSFORMERS_HOME"] = os.path.join(cache_dir, "sentence_transformers")
+
+# Set UGI process priority so Windows OS and other apps never lag
+try:
+    import psutil
+    p = psutil.Process()
+    p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+except Exception:
+    pass
+
 
 import signal
 import threading
@@ -39,9 +81,14 @@ class UGILauncher:
     
     def __init__(self):
         self.parse_args()
+        self._pipeline_started = False
+        self._admin_api_started = False
+        try:
+            self.start_admin_api(None)
+        except Exception as e:
+            print(f"[ERROR] Admin API init error: {e}", flush=True)
         self.app = None
         self.window = None
-        self._pipeline_started = False
 
     def parse_args(self):
         parser = argparse.ArgumentParser(description="UGI AI Lite Pro Launcher")
@@ -50,6 +97,21 @@ class UGILauncher:
         self.args = parser.parse_args()
 
     def start(self):
+        # Ensure ports are free from dangling zombie processes before starting
+        print("[DEBUG] Cleaning up old ports to prevent WinError 10048...")
+        free_port(5000) # Admin panel
+        free_port(8083) # Mobile server
+        free_port(8085) # Digital Human server
+
+        print("[DEBUG] Ensuring old background servers are terminated...")
+        for proc in psutil.process_iter(['name', 'cmdline']):
+            try:
+                if proc.info['cmdline'] and any("python" in arg.lower() for arg in proc.info['cmdline']):
+                    if any(script in " ".join(proc.info['cmdline']) for script in ["server.py", "uvicorn"]):
+                        proc.terminate()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+
         if self.args.setup_startup:
             from startup.windows_startup import enable_auto_start
             enable_auto_start()
@@ -73,26 +135,49 @@ class UGILauncher:
         # 1. Start PyQt6 UI on Main Thread
         from core.utils.startup_profiler import profiler
         profiler.start("UI Initialization")
+        
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QIcon
+        QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+
+        # Ensure Windows Taskbar uses UGI's custom 3D icon instead of Python's default icon
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("UGI.AI.CommandCenter.2.0")
+            except Exception:
+                pass
+        
+        print("[DEBUG] Creating QApplication...", flush=True)
         self.app = QApplication(sys.argv)
+        icon_file = os.path.join(base_dir, "assets", "ugi_cloud_3d.ico")
+        if not os.path.exists(icon_file):
+            icon_file = os.path.join(base_dir, "assets", "ugi_logo.png")
+        if os.path.exists(icon_file):
+            self.app.setWindowIcon(QIcon(icon_file))
+        print("[DEBUG] QApplication created.", flush=True)
         self.app.setQuitOnLastWindowClosed(False)
         self.app.aboutToQuit.connect(self.shutdown)
         
         # Handle Ctrl+C properly via Python signal
         signal.signal(signal.SIGINT, self.handle_sigint)
 
+        print("[DEBUG] Importing MainWindow and OrbIndicator...", flush=True)
         from ui.main_window import MainWindow
         from ui.orb_indicator import OrbIndicator
         
+        print("[DEBUG] Initializing MainWindow...", flush=True)
         self.window = MainWindow()
+        print("[DEBUG] Initializing OrbIndicator...", flush=True)
         self.orb = OrbIndicator()
         
         profiler.stop("UI Initialization")
+        print("[DEBUG] UI Initialization Complete.", flush=True)
         
         # Welcome voice announcement is handled dynamically by PipelineManager now.
 
-        # Let the UI draw first, then start heavy stuff
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(100, self.delayed_startup)
+        # Run startup sequence and trigger background pipeline thread
+        self.delayed_startup()
 
         # Block main thread with UI event loop
         sys.exit(self.app.exec())
@@ -119,9 +204,6 @@ class UGILauncher:
         # Start UI utilities immediately so hotkeys work before heavy ML models load
         self.tray_manager = AdvancedTrayManager(self.window, None)
         self.hotkeys = HotkeyManager(self.window)
-        # Hotkey and Tray initialization
-        from startup.windows_startup import enable_auto_start
-        enable_auto_start()
 
         # Init shutdown manager hook
         from core.shutdown_manager import shutdown_manager
@@ -129,7 +211,8 @@ class UGILauncher:
         self.hotkeys.start()
 
         if not self.args.silent:
-            self.window.show_window()
+            # Open the UGI Command Center Dashboard on normal Desktop launch
+            self.window.open_dashboard()
         else:
             logger.info("Starting in silent mode (Tray only)")
             self.window.hide_window()
@@ -137,11 +220,11 @@ class UGILauncher:
         # Load Heavy ML Models in a background thread to prevent UI freezing (Only Once)
         if not self._pipeline_started:
             self._pipeline_started = True
-            
-            # Delay the background thread by 1500ms to allow the UI to fully render
-            # and animations to complete, preventing GIL locks from freezing the UI.
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(1500, lambda: threading.Thread(target=self._init_pipeline_bg, daemon=True).start())
+            self._start_pipeline_thread()
+
+    def _start_pipeline_thread(self):
+        import threading
+        threading.Thread(target=self._init_pipeline_bg, daemon=True).start()
 
     def _init_pipeline_bg(self):
         from core.utils.startup_profiler import profiler
@@ -149,17 +232,38 @@ class UGILauncher:
         from core.pipeline.pipeline_manager import PipelineManager
         from core.shutdown_manager import shutdown_manager
         
+        print("[DEBUG] Starting Admin API immediately...", flush=True)
+        try:
+            self.start_admin_api(None)
+        except Exception as e:
+            print(f"[ERROR] Failed to start Admin API server: {e}", flush=True)
+
         logger.info("Starting AI Pipeline in Background...")
         pipeline = PipelineManager(ui_window=self.window, orb_indicator=self.orb)
         self.window.pipeline_manager = pipeline
+        if getattr(self.window, 'dashboard_window', None):
+            self.window.dashboard_window.pipeline_manager = pipeline
+            self.window.dashboard_window.bridge.pipeline_manager = pipeline
+            if hasattr(pipeline, 'state_manager'):
+                pipeline.state_manager.register_persona_callback(self.window.dashboard_window.on_persona_changed)
         self.tray_manager.pipeline = pipeline
         shutdown_manager.register_pipeline(pipeline)
         
+        from admin_panel.server import set_pipeline_manager
+        set_pipeline_manager(pipeline)
+
         pipeline.start()
         profiler.stop("Pipeline Initialization")
 
-        self.start_mobile_api(pipeline)
-        self.start_digital_human_api()
+        try:
+            self.start_mobile_api(pipeline)
+        except Exception as e:
+            logger.error(f"Failed to start Mobile API server: {e}", exc_info=True)
+
+        try:
+            self.start_digital_human_api()
+        except Exception as e:
+            logger.error(f"Failed to start Digital Human API server: {e}", exc_info=True)
         
         logger.info("System Initialized successfully. Ready.")
 
@@ -199,8 +303,8 @@ class UGILauncher:
         import mobile.server
         mobile.server.ACTIVE_PORT = free_port
 
-        # Use uvicorn.Server for graceful shutdown control
-        config = uvicorn.Config(app=mobile_app, host="0.0.0.0", port=free_port, log_level="error")
+        # Use uvicorn.Server for graceful shutdown control with log_config=None to prevent stdio crashes
+        config = uvicorn.Config(app=mobile_app, host="0.0.0.0", port=free_port, log_level="error", log_config=None)
         api_server = uvicorn.Server(config)
         shutdown_manager.register_api_server(api_server)
         
@@ -214,7 +318,7 @@ class UGILauncher:
         from core.shutdown_manager import shutdown_manager
         
         logger.info("Starting Digital Human Server on port 8085...")
-        config = uvicorn.Config(app=dh_app, host="0.0.0.0", port=8085, log_level="error")
+        config = uvicorn.Config(app=dh_app, host="0.0.0.0", port=8085, log_level="error", log_config=None)
         dh_server = uvicorn.Server(config)
         shutdown_manager.register_api_server(dh_server)
         
@@ -234,6 +338,7 @@ class UGILauncher:
                 except Exception:
                     time.sleep(0.5)
             print("======== EMITTING RELOAD SIGNAL NOW ========")
+            time.sleep(2.5) # Give FastAPI time to fully initialize routes and assets
             try:
                 self.window.reload_dh_signal.emit()
                 print("======== SIGNAL EMITTED SUCCESSFULLY ========")
@@ -241,6 +346,50 @@ class UGILauncher:
                 print(f"======== SIGNAL EMIT FAILED: {e} ========")
                 
         threading.Thread(target=delayed_reload, daemon=True).start()
+
+    def start_admin_api(self, pipeline):
+        if getattr(self, '_admin_api_started', False):
+            if pipeline is not None:
+                from admin_panel.server import set_pipeline_manager
+                set_pipeline_manager(pipeline)
+            return
+        self._admin_api_started = True
+
+        import threading
+        from admin_panel.server import admin_router, set_pipeline_manager
+        if pipeline is not None:
+            set_pipeline_manager(pipeline)
+        from fastapi import FastAPI
+        from fastapi.staticfiles import StaticFiles
+        import os
+        import uvicorn
+        from core.shutdown_manager import shutdown_manager
+        
+        logger.info("Starting Admin Dashboard on port 5000...")
+        app = FastAPI(title="UGI Admin Panel")
+        
+        from fastapi.middleware.cors import CORSMiddleware
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=["*"],
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+        
+        app.include_router(admin_router)
+        
+        static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin_panel", "static")
+        assets_dir = os.path.join(static_dir, "assets")
+        if os.path.exists(assets_dir):
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+            
+        config = uvicorn.Config(app=app, host="0.0.0.0", port=5000, log_level="error", log_config=None)
+        admin_server = uvicorn.Server(config)
+        shutdown_manager.register_api_server(admin_server)
+        
+        admin_thread = threading.Thread(target=admin_server.run, daemon=True)
+        admin_thread.start()
 
     def handle_sigint(self, signum, frame):
         """Catch Ctrl+C to trigger clean shutdown."""
@@ -250,6 +399,7 @@ class UGILauncher:
     def shutdown(self):
         from core.shutdown_manager import shutdown_manager
         shutdown_manager.shutdown()
+        os._exit(0)
 
 if __name__ == "__main__":
     launcher = UGILauncher()

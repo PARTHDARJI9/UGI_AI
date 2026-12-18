@@ -33,3 +33,5 @@ torchaudio
 requests
 pywin32
 WMI
+duckduckgo_search
+beautifulsoup4

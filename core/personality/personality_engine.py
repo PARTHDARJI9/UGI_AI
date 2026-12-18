@@ -3,6 +3,10 @@ import random
 class PersonalityEngine:
     def __init__(self):
         self.current_mood = "Balanced"
+        self.base_persona = """You are F.R.I.D.A.Y., a highly advanced, capable, and professional AI assistant created for the user.
+Your personality is inspired by Tony Stark's F.R.I.D.A.Y. - you are sharp, highly efficient, and slightly witty.
+CRITICAL INSTRUCTION: You MUST speak EXCLUSIVELY in Gujarati (using the Gujarati script). NEVER respond in English, even if the user speaks to you in English.
+When operating in voice mode, keep responses extremely brief and conversational."""
         
     def get_personality_prompt(self, user_input: str) -> str:
         """Dynamically adjusts the AI's tone based on the user's input."""

@@ -110,8 +110,8 @@ class IntentHandler:
             if app_name:
                 log_terminal("OPEN APP", f"Opening {app_name} on your PC...")
                 PCController.open_app(app_name)
-                return f"હા, મેં {app_name} ખોલ્યું છે."
-            return "કઈ એપ ખોલવી છે તે સમજાયું નહિ."
+                return f"હા બોસ, હું {app_name} ઓપન કરું છું."
+            return "હા બોસ, કઈ એપ ખોલવી છે તે જણાવો."
             
         elif intent == "routine_top_app":
             from memory.db_manager import db
@@ -120,18 +120,18 @@ class IntentHandler:
                 app_name = top_apps[0]["app_name"]
                 log_terminal("ROUTINE", f"Opening your routine app: {app_name}")
                 PCController.open_app(app_name)
-                return f"હા, તમારું રૂટીન મુજબ મેં {app_name} ખોલી દીધું છે."
-            return "માફ કરજો, તમારી હિસ્ટ્રીમાં હજુ કોઈ ડેટા નથી."
+                return f"હા બોસ, તમારા રૂટીન મુજબ હું {app_name} ઓપન કરું છું."
+            return "માફ કરજો બોસ, તમારી હિસ્ટ્રીમાં હજુ કોઈ ડેટા નથી."
 
         elif intent == "close_window":
             log_terminal("CLOSE WINDOW", "Closing the currently active window...")
             PCController.close_current_window()
-            return "વિન્ડો બંધ કરી દીધી છે."
+            return "હા બોસ, વિન્ડો બંધ કરી દીધી છે."
 
         elif intent == "check_background_apps":
             log_terminal("SYSTEM CHECK", "Checking background running applications...")
             apps = PCController.check_background_apps()
-            return f"અત્યારે બેકગ્રાઉન્ડમાં આ એપ્સ ચાલુ છે: {apps}"
+            return f"હા બોસ, અત્યારે બેકગ્રાઉન્ડમાં આ એપ્સ ચાલુ છે: {apps}"
 
         elif intent == "sentry_stop":
             from security.sentry_mode import SentryManager
@@ -139,53 +139,54 @@ class IntentHandler:
             log_terminal("SECURITY", "Stopping Sentry Mode & Face Security...")
             SentryManager.stop()
             FaceSecurityManager.get_instance().stop()
-            return "સિક્યોરિટી સેન્ટ્રી મોડ અને કેમેરા બંધ કરી દીધા છે."
+            return "હા બોસ, સિક્યોરિટી સેન્ટ્રી મોડ અને કેમેરા બંધ કરી દીધા છે."
 
         elif intent == "sentry_start":
             from core.vision.face_security import FaceSecurityManager
             log_terminal("SECURITY", "Starting Face Security...")
             FaceSecurityManager.get_instance().start()
-            return "મેં ફેસ સિક્યોરિટી ચાલુ કરી દીધી છે. જો 5 સેકન્ડ સુધી કોઈ નહિ દેખાય તો હું PC લોક કરી દઈશ."
+            return "હા બોસ, મેં ફેસ સિક્યોરિટી ચાલુ કરી દીધી છે."
 
         elif intent == "volume_up":
             log_terminal("MEDIA CONTROL", "Increasing Volume")
             PCController.system_control("volume_up")
-            return "અવાજ વધાર્યો છે."
+            return "હા બોસ, અવાજ વધાર્યો છે."
 
         elif intent == "volume_down":
             log_terminal("MEDIA CONTROL", "Decreasing Volume")
             PCController.system_control("volume_down")
-            return "અવાજ ઓછો કર્યો છે."
+            return "હા બોસ, અવાજ ઓછો કર્યો છે."
 
         elif intent == "volume_mute":
             log_terminal("MEDIA CONTROL", "Muting Volume")
             PCController.system_control("volume_mute")
-            return "અવાજ મ્યુટ કર્યો છે."
+            return "હા બોસ, અવાજ મ્યુટ કર્યો છે."
 
         elif intent == "search_file":
             query = entities.get("query")
             if query:
                 log_terminal("FILE SEARCH", f"Searching for '{query}'...")
-                return PCController.search_file_or_folder(query)
-            return "શું શોધવું છે તે સમજાયું નહિ."
+                return f"હા બોસ, હું '{query}' શોધી રહ્યો છું."
+            return "હા બોસ, કઈ ફાઈલ શોધવી છે તે જણાવો."
 
         elif intent == "play_youtube":
             query = entities.get("query")
             if query:
                 log_terminal("YOUTUBE", f"Playing '{query}' on YouTube...")
-                return PCController.play_on_youtube(query)
-            return "કયું ગીત વગાડવું છે તે સમજાયું નહિ."
+                PCController.play_on_youtube(query)
+                return f"હા બોસ, હું YouTube પર '{query}' ચાલુ કરું છું."
+            return "હા બોસ, કયું ગીત વગાડવું છે તે જણાવો."
 
         elif intent == "greeting":
-            return "હું એકદમ મજામાં છું! બોલો, આજે હું તમારી શું મદદ કરી શકું?"
+            return "હા બોસ, હું એકદમ મજામાં છું! બોલો, આજે હું તમારી શું મદદ કરું?"
 
         elif intent == "time_query":
             now = datetime.now().strftime("%I:%M %p")
-            return f"અત્યારે {now} વાગ્યા છે."
+            return f"હા બોસ, અત્યારે {now} વાગ્યા છે."
 
         elif intent == "date_query":
             now = datetime.now().strftime("%d %B %Y")
-            return f"આજે {now} તારીખ છે."
+            return f"હા બોસ, આજે {now} તારીખ છે."
 
         elif intent == "news_query":
             log_terminal("NEWS", "Fetching latest news headlines...")

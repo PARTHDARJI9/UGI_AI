@@ -422,7 +422,8 @@ async def launch_app(req: LaunchAppRequest):
     cmd = app_map.get(req.app.lower())
     if cmd:
         try:
-            subprocess.Popen(cmd, shell=True)
+            from automation.pc_control import PCController
+            PCController.execute_system_command(cmd, bypass_sandbox=False)
             return JSONResponse({"status": "success", "message": f"Launched {req.app}"})
         except Exception as e:
             return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
@@ -482,21 +483,21 @@ async def get_chrome_profiles():
 
 @app.post("/api/command")
 async def execute_command(req: CommandRequest):
-    import subprocess
+    from automation.pc_control import PCController
     result = "Unknown command"
     try:
         if req.command == "app":
             if req.action == "chrome":
                 if req.extra:
-                    subprocess.Popen(f'start chrome --profile-directory="{req.extra}"', shell=True)
+                    PCController.execute_system_command(f'start chrome --profile-directory="{req.extra}"', bypass_sandbox=False)
                 else:
-                    subprocess.Popen("start chrome", shell=True)
+                    PCController.execute_system_command("start chrome", bypass_sandbox=False)
                 result = f"Opened Chrome ({req.extra})" if req.extra else "Opened Chrome"
             elif req.action == "code":
-                subprocess.Popen("code", shell=True)
+                PCController.execute_system_command("code", bypass_sandbox=False)
                 result = "Opened VS Code"
             else:
-                subprocess.Popen(req.action, shell=True)
+                PCController.execute_system_command(req.action, bypass_sandbox=False)
                 result = f"Opened {req.action}"
         elif req.command == "system":
             # Very basic simulations
@@ -544,11 +545,10 @@ async def get_history():
 
 @app.post("/api/terminal")
 async def execute_terminal(req: TerminalRequest):
-    import subprocess
+    from automation.pc_control import PCController
     try:
-        process = subprocess.Popen(req.cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        stdout, stderr = process.communicate(timeout=10)
-        return {"status": "success", "output": stdout + stderr}
+        output = PCController.execute_system_command(req.cmd, bypass_sandbox=False)
+        return {"status": "success", "output": output}
     except Exception as e:
         return {"status": "error", "output": str(e)}
 

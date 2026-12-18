@@ -21,7 +21,7 @@ class HolographicOrb(QWidget):
         
         # Pre-generate 3D unit sphere points for the particles (kano)
         self.particles = []
-        num_particles = 800 # High density for a smooth, soft look
+        num_particles = 100 # Optimized particle count for lightweight, smooth rendering
         for _ in range(num_particles):
             theta = random.uniform(0, 2 * math.pi)
             phi = math.acos(random.uniform(-1, 1))
@@ -34,22 +34,37 @@ class HolographicOrb(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_frame)
-        self.timer.start(16)
+        self.timer.setInterval(33) # 30 FPS for silky-smooth, low-CPU rendering
         
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.timer.isActive():
+            self.timer.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.timer.isActive():
+            self.timer.stop()
+
     def set_state(self, state_name):
         if self.state != state_name:
             self.state = state_name
-            self.update()
+            if self.isVisible():
+                self.update()
             
     def set_persona(self, persona_name):
         if self.persona != persona_name:
             self.persona = persona_name
-            self.update()
+            if self.isVisible():
+                self.update()
         
     def update_frame(self):
+        if not self.isVisible():
+            return
+            
         # Rotate sphere continuously
-        self.angle_x += 0.003
-        self.angle_y += 0.004
+        self.angle_x += 0.005
+        self.angle_y += 0.006
         
         # Audio reactivity scale logic - matches the dashboard functionality perfectly
         if self.state == "SPEAKING" or self.voice_amplitude > 0.0:

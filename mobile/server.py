@@ -340,9 +340,8 @@ class TerminalRequest(BaseModel):
 @limiter.limit("10/minute")
 async def execute_terminal(request: Request, req: TerminalRequest, token: str = Depends(verify_jwt)):
     try:
-        process = subprocess.Popen(req.cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        stdout, stderr = process.communicate(timeout=10)
-        return {"status": "success", "output": stdout + stderr}
+        output = PCController.execute_system_command(req.cmd, bypass_sandbox=False)
+        return {"status": "success", "output": output}
     except Exception as e:
         return {"status": "error", "output": str(e)}
 

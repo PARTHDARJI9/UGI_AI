@@ -6,9 +6,81 @@ import json
 import os
 import platform
 from logs.logger import setup_logger
+from core.tool_manager.permission_system import permission_system
 
 admin_router = APIRouter()
 access_logger = setup_logger("admin_access")
+
+pipeline_manager = None
+
+def set_pipeline_manager(pm):
+    global pipeline_manager
+    pipeline_manager = pm
+
+import threading
+_main_loop = None
+
+def get_main_loop():
+    global _main_loop
+    if _main_loop is None:
+        try:
+            _main_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+    return _main_loop
+
+def broadcast_chat_message(sender: str, text: str):
+    import time
+    import json
+    import asyncio
+    msg = json.dumps({
+        "type": "chat",
+        "sender": sender,
+        "text": text,
+        "timestamp": time.strftime("%I:%M:%S %p")
+    })
+    loop = get_main_loop()
+    if loop and loop.is_running():
+        try:
+            # If we are in the main thread with the loop
+            current_loop = asyncio.get_running_loop()
+            current_loop.create_task(manager.broadcast(msg))
+        except RuntimeError:
+            # We are in a worker thread
+            asyncio.run_coroutine_threadsafe(manager.broadcast(msg), loop)
+    else:
+        try:
+            asyncio.run(manager.broadcast(msg))
+        except Exception:
+            pass
+
+@admin_router.post("/api/chat")
+async def chat_endpoint(request: Request):
+    # Store the main loop on first request if it wasn't captured yet
+    get_main_loop()
+    try:
+        data = await request.json()
+        message = data.get("message", "")
+        broadcast_chat_message("user", message)
+        broadcast_ai_state("THINKING", f"Processing: {message[:30]}")
+
+        if pipeline_manager:
+            # Route directly through central PipelineManager
+            pipeline_manager.process_text_command(message)
+            return {"status": "success", "message": "Command dispatched to UGI Core"}
+        else:
+            # Standalone fallback if pipeline is still starting
+            fallback = f"કમાન્ડ '{message}' પ્રાપ્ત થયો છે."
+            broadcast_ai_state("IDLE", fallback)
+            broadcast_chat_message("ai", fallback)
+            return {"status": "success", "response": fallback}
+    except Exception as e:
+        logger.error(f"[ChatEndpoint] Error processing command: {e}")
+        err_msg = f"માફ કરજો, કમાન્ડ એક્ઝિક્યુટ કરવામાં એરર આવી: {str(e)}"
+        broadcast_ai_state("IDLE", err_msg)
+        broadcast_chat_message("ai", err_msg)
+        return {"status": "error", "response": err_msg}
+
 
 class AdminWebSocketManager:
     def __init__(self):
@@ -34,6 +106,30 @@ class AdminWebSocketManager:
 
 manager = AdminWebSocketManager()
 
+def _sandbox_callback(req_id, command, risk_level):
+    msg = json.dumps({
+        "type": "security_alert",
+        "req_id": req_id,
+        "command": command,
+        "risk_level": risk_level
+    })
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(manager.broadcast(msg))
+    except RuntimeError:
+        pass
+
+permission_system.set_bridge_callback(_sandbox_callback)
+
+@admin_router.post("/admin/security/resolve")
+async def resolve_security(data: dict):
+    req_id = data.get("req_id")
+    approved = data.get("approved", False)
+    if req_id:
+        permission_system.resolve_approval(req_id, approved)
+        return {"status": "success"}
+    return {"status": "error", "message": "Missing req_id"}
+
 @admin_router.get("/admin")
 @admin_router.get("/admin/")
 async def get_admin_panel(request: Request):
@@ -43,89 +139,266 @@ async def get_admin_panel(request: Request):
         return FileResponse(index_path)
     return HTMLResponse(content="<h1>Admin Panel API</h1><p>index.html not found.</p>")
 
+def broadcast_ai_state(state: str, message: str = ""):
+    """Broadcasts AI state change to all connected WebSocket clients."""
+    msg = json.dumps({
+        "type": "ai_state",
+        "state": state,
+        "message": message
+    })
+    loop = get_main_loop()
+    if loop and loop.is_running():
+        try:
+            current_loop = asyncio.get_running_loop()
+            current_loop.create_task(manager.broadcast(msg))
+        except RuntimeError:
+            asyncio.run_coroutine_threadsafe(manager.broadcast(msg), loop)
+    else:
+        try:
+            asyncio.run(manager.broadcast(msg))
+        except Exception:
+            pass
+
+def broadcast_tool_event(tool_name: str, status: str, progress: int = 100, output: str = ""):
+    """Broadcasts real tool execution lifecycle to Command Center."""
+    import time
+    msg = json.dumps({
+        "type": "tool_event",
+        "tool": tool_name,
+        "status": status,
+        "progress": progress,
+        "output": output,
+        "timestamp": time.strftime("%I:%M:%S %p")
+    })
+    loop = get_main_loop()
+    if loop and loop.is_running():
+        try:
+            current_loop = asyncio.get_running_loop()
+            current_loop.create_task(manager.broadcast(msg))
+        except RuntimeError:
+            asyncio.run_coroutine_threadsafe(manager.broadcast(msg), loop)
+    else:
+        try:
+            asyncio.run(manager.broadcast(msg))
+        except Exception:
+            pass
+
+def broadcast_activity_event(label: str, category: str = "SYSTEM", status: str = "info"):
+    """Broadcasts activity timeline event."""
+    import time
+    msg = json.dumps({
+        "type": "activity_event",
+        "id": str(time.time()),
+        "time": time.strftime("%I:%M:%S %p"),
+        "label": label,
+        "category": category,
+        "status": status
+    })
+    loop = get_main_loop()
+    if loop and loop.is_running():
+        try:
+            current_loop = asyncio.get_running_loop()
+            current_loop.create_task(manager.broadcast(msg))
+        except RuntimeError:
+            asyncio.run_coroutine_threadsafe(manager.broadcast(msg), loop)
+    else:
+        try:
+            asyncio.run(manager.broadcast(msg))
+        except Exception:
+            pass
+
 @admin_router.websocket("/admin/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    get_main_loop()
     await manager.connect(websocket)
-    try:
-        last_log_time = 0
-        while True:
+    
+    async def stats_loop():
+        try:
             import time
             from memory.db_manager import db
-            # High frequency stats broadcast for Jarvis Dashboard
-            cpu = psutil.cpu_percent(interval=None)
-            ram = psutil.virtual_memory().percent
-            disk = psutil.disk_usage('/').percent
-            net_io = psutil.net_io_counters()
+            last_log_time = 0
+            last_net_time = time.time()
+            last_net_io = psutil.net_io_counters()
+            last_proc_time = 0
+            cached_top_processes = []
             
-            threads = 0
-            # Try to get process count/thread count smoothly
-            try:
-                threads = sum(p.num_threads() for p in psutil.process_iter(['num_threads']) if p.info['num_threads'])
-            except:
-                pass
+            while True:
+                now = time.time()
+                cpu = psutil.cpu_percent(interval=None)
+                ram = psutil.virtual_memory().percent
+                disk = psutil.disk_usage('/').percent
+                net_io = psutil.net_io_counters()
                 
-            # Get Top 5 Memory Heavy Processes
-            top_processes = []
-            try:
-                procs = [p for p in psutil.process_iter(['name', 'memory_percent', 'pid'])]
-                procs = sorted(procs, key=lambda p: p.info['memory_percent'] or 0, reverse=True)[:5]
-                top_processes = [{"name": p.info['name'], "mem": round(p.info['memory_percent'] or 0, 1), "pid": p.info['pid']} for p in procs]
-            except:
-                pass
-            
-            # Log to DB every 60 seconds
-            current_time = time.time()
-            if current_time - last_log_time >= 60:
-                db.log_performance(cpu, ram, disk, net_io.bytes_sent, net_io.bytes_recv)
-                last_log_time = current_time
-            
-            stats = {
-                "type": "stats",
-                "cpu": cpu,
-                "ram": ram,
-                "disk": disk,
-                "network_sent": net_io.bytes_sent,
-                "network_recv": net_io.bytes_recv,
-                "threads": threads,
-                "active_tasks": len(asyncio.all_tasks()) if asyncio.get_running_loop() else 0,
-                "top_processes": top_processes
-            }
-            await manager.send_personal_message(json.dumps(stats), websocket)
-            await asyncio.sleep(1)
+                # Compute live transfer speed (bytes per second)
+                elapsed = max(0.1, now - last_net_time)
+                sent_speed = max(0, (net_io.bytes_sent - last_net_io.bytes_sent) / elapsed)
+                recv_speed = max(0, (net_io.bytes_recv - last_net_io.bytes_recv) / elapsed)
+                last_net_time = now
+                last_net_io = net_io
+                
+                # Battery
+                battery = psutil.sensors_battery()
+                battery_percent = round(battery.percent, 1) if battery else 100
+                is_plugged = battery.power_plugged if battery else True
+                
+                # Lightweight process count (0ms overhead)
+                process_count = len(psutil.pids())
+                    
+                # Query top processes only once every 5 seconds to eliminate CPU overhead
+                if now - last_proc_time >= 5:
+                    try:
+                        procs = [p for p in psutil.process_iter(['name', 'memory_percent', 'pid', 'cpu_percent'])]
+                        procs = sorted(procs, key=lambda p: p.info['memory_percent'] or 0, reverse=True)[:5]
+                        cached_top_processes = [
+                            {
+                                "name": p.info['name'] or 'system',
+                                "mem": round(p.info['memory_percent'] or 0, 1),
+                                "pid": p.info['pid'],
+                                "cpu": round(p.info.get('cpu_percent') or 0, 1)
+                            } for p in procs
+                        ]
+                    except:
+                        pass
+                    last_proc_time = now
+                
+                # Log to DB every 60 seconds
+                if now - last_log_time >= 60:
+                    db.log_performance(cpu, ram, disk, net_io.bytes_sent, net_io.bytes_recv)
+                    last_log_time = now
+                
+                # Services status check
+                services = {
+                    "ollama": "OFFLINE",
+                    "stt": "OFFLINE",
+                    "tts": "OFFLINE",
+                    "memory": "OFFLINE",
+                    "wake_word": "OFFLINE"
+                }
+                wake_word_active = False
+                model_name = "unknown"
+                
+                # Check Ollama actual socket
+                try:
+                    import socket
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                        s.settimeout(0.1)
+                        if s.connect_ex(('127.0.0.1', 11434)) == 0:
+                            services["ollama"] = "ONLINE"
+                        else:
+                            services["ollama"] = "OFFLINE"
+                except Exception:
+                    pass
+                
+                if pipeline_manager:
+                    # Check STT actual microphone state
+                    if hasattr(pipeline_manager, 'stt'):
+                        is_active = getattr(pipeline_manager.stt, '_is_listening', False) or getattr(pipeline_manager.stt, 'is_listening', False)
+                        services["stt"] = "ACTIVE" if is_active else "READY"
+                    else:
+                        services["stt"] = "OFFLINE"
+
+                    services["tts"] = "READY" if hasattr(pipeline_manager, 'tts') else "OFFLINE"
+                    services["memory"] = "ONLINE" if hasattr(pipeline_manager, 'memory') else "OFFLINE"
+                    
+                    if hasattr(pipeline_manager, 'wakeword'):
+                        services["wake_word"] = "ACTIVE" if getattr(pipeline_manager.wakeword, 'is_listening', False) else "PAUSED"
+                        wake_word_active = getattr(pipeline_manager.wakeword, 'is_listening', False)
+                    
+                    if hasattr(pipeline_manager, 'brain'):
+                        model_name = getattr(pipeline_manager.brain, 'current_model', "llama3.2:3b")
+
+                stats = {
+                    "type": "stats",
+                    "cpu": cpu,
+                    "ram": ram,
+                    "disk": disk,
+                    "network_sent": sent_speed,
+                    "network_recv": recv_speed,
+                    "network_sent_total": net_io.bytes_sent,
+                    "network_recv_total": net_io.bytes_recv,
+                    "battery": battery_percent,
+                    "is_plugged": is_plugged,
+                    "threads": process_count,
+                    "active_tasks": len(asyncio.all_tasks()) if asyncio.get_running_loop() else 0,
+                    "top_processes": cached_top_processes,
+                    "services": services,
+                    "wake_word_active": wake_word_active,
+                    "model_name": model_name
+                }
+                await manager.send_personal_message(json.dumps(stats), websocket)
+                await asyncio.sleep(1)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    loop_task = asyncio.create_task(stats_loop())
+    try:
+        while True:
+            await websocket.receive_text()
     except WebSocketDisconnect:
         manager.disconnect(websocket)
-    except Exception as e:
+        loop_task.cancel()
+    except Exception:
         manager.disconnect(websocket)
+        loop_task.cancel()
 
 @admin_router.post("/admin/control/{action}")
 async def admin_control(action: str, request: Request):
     access_logger.info(f"Admin Control Action Triggered: {action} by IP: {request.client.host}")
-    # Simulated Actions for Command Center
-    if action == "restart_ai":
-        return {"status": "success", "message": "AI Core Restarted"}
-    elif action == "restart_voice":
-        return {"status": "success", "message": "Voice Engine Restarted"}
-    elif action == "restart_wakeword":
-        return {"status": "success", "message": "Wake Word Engine Restarted"}
-    elif action == "clear_context":
-        return {"status": "success", "message": "Context Cleared"}
-    elif action == "reload_models":
-        return {"status": "success", "message": "Models Reloaded"}
-    elif action == "toggle_mic":
-        return {"status": "success", "message": "Microphone Toggled"}
-    elif action == "clear_tts_cache":
-        import shutil
-        from config.settings import settings as app_settings
-        cache_dir = os.path.join(app_settings.BASE_DIR, "data", "tts_cache")
-        try:
-            if os.path.exists(cache_dir):
-                shutil.rmtree(cache_dir)
-                os.makedirs(cache_dir, exist_ok=True)
-                return {"status": "success", "message": "TTS Cache Cleared"}
-            return {"status": "success", "message": "TTS Cache already empty"}
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    return {"status": "error", "message": f"Unknown action: {action}"}
+    global pipeline_manager
+    try:
+        if action == "restart_ai":
+            if pipeline_manager and hasattr(pipeline_manager, 'brain'):
+                from core.ai_engine.ai_engine import AIBrain
+                pipeline_manager.brain = AIBrain(pipeline_manager.state_manager)
+            return {"status": "success", "message": "AI Brain re-initialized successfully"}
+        elif action == "restart_voice":
+            if pipeline_manager and hasattr(pipeline_manager, 'stt'):
+                pipeline_manager.stt.stop()
+            if pipeline_manager and hasattr(pipeline_manager, 'wakeword'):
+                pipeline_manager.wakeword.stop()
+                pipeline_manager.wakeword.start_listening(pipeline_manager.on_wake_word_detected)
+            return {"status": "success", "message": "Voice STT & Wake Word restarted"}
+        elif action == "restart_wakeword":
+            if pipeline_manager and hasattr(pipeline_manager, 'wakeword'):
+                pipeline_manager.wakeword.stop()
+                pipeline_manager.wakeword.start_listening(pipeline_manager.on_wake_word_detected)
+            return {"status": "success", "message": "Wake Word Engine restarted"}
+        elif action == "clear_context":
+            from core.utils.memory_manager import MemoryManager
+            MemoryManager.aggressive_cleanup()
+            return {"status": "success", "message": "Context and RAM cache cleared"}
+        elif action == "reload_models":
+            from memory.knowledge_manager import knowledge_manager
+            knowledge_manager.refresh_knowledge_base()
+            return {"status": "success", "message": "Knowledge Base & Models reloaded"}
+        elif action == "toggle_mic":
+            if pipeline_manager and hasattr(pipeline_manager, 'wakeword'):
+                if pipeline_manager.wakeword._is_listening:
+                    pipeline_manager.wakeword.stop()
+                    msg = "Microphone muted"
+                else:
+                    pipeline_manager.wakeword.start_listening(pipeline_manager.on_wake_word_detected)
+                    msg = "Microphone unmuted"
+                return {"status": "success", "message": msg}
+            return {"status": "success", "message": "Microphone state updated"}
+        elif action == "clear_tts_cache":
+            import shutil
+            from config.settings import settings as app_settings
+            cache_dir = os.path.join(app_settings.BASE_DIR, "data", "tts_cache")
+            try:
+                if os.path.exists(cache_dir):
+                    shutil.rmtree(cache_dir)
+                    os.makedirs(cache_dir, exist_ok=True)
+                    return {"status": "success", "message": "TTS Cache Cleared"}
+                return {"status": "success", "message": "TTS Cache already empty"}
+            except Exception as e:
+                return {"status": "error", "message": str(e)}
+        return {"status": "error", "message": f"Unknown action: {action}"}
+    except Exception as e:
+        access_logger.error(f"Error executing admin action {action}: {e}")
+        return {"status": "error", "message": str(e)}
 
 @admin_router.get("/admin/settings/voice")
 async def get_voice_settings():
@@ -433,3 +706,119 @@ async def vault_action(request: Request):
         return {"status": "error", "message": "Unknown vault action"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+@admin_router.get("/friday/token")
+async def get_friday_token(participant_name: str = "User"):
+    from config.settings import settings
+    import os
+    try:
+        from livekit import api
+        
+        url = settings.LIVEKIT_URL
+        api_key = settings.LIVEKIT_API_KEY
+        api_secret = settings.LIVEKIT_API_SECRET
+        
+        if not url or not api_key or not api_secret:
+            return {"status": "error", "message": "LiveKit credentials not found in settings."}
+            
+        token = api.AccessToken(api_key, api_secret) \
+            .with_identity(participant_name) \
+            .with_name(participant_name) \
+            .with_grants(api.VideoGrants(
+                room_join=True,
+                room="friday-room",
+            )).to_jwt()
+            
+        return {"status": "success", "token": token, "url": url}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+@admin_router.get("/friday")
+async def get_friday_ui():
+    index_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "friday_web_ui", "index.html")
+    if os.path.exists(index_path):
+        return FileResponse(index_path)
+    return HTMLResponse(content="<h1>F.R.I.D.A.Y. UI</h1><p>index.html not found. Check ui/friday_web_ui folder.</p>")
+
+# =========================================================================
+# UGI COMMAND CENTER REST EXTENSIONS
+# =========================================================================
+
+SECURITY_LEVEL = "SECURE"
+
+@admin_router.get("/api/security/level")
+async def get_security_level():
+    return {"status": "success", "level": SECURITY_LEVEL}
+
+@admin_router.post("/api/security/level")
+async def set_security_level(request: Request):
+    global SECURITY_LEVEL
+    data = await request.json()
+    new_lvl = data.get("level", "SECURE").upper()
+    if new_lvl in ["SECURE", "DEFENSE", "LOCKDOWN"]:
+        SECURITY_LEVEL = new_lvl
+        broadcast_activity_event(f"Security Level changed to {SECURITY_LEVEL}", category="SECURITY", status="warning" if SECURITY_LEVEL != "SECURE" else "info")
+        return {"status": "success", "level": SECURITY_LEVEL}
+    return {"status": "error", "message": "Invalid security level"}
+
+@admin_router.get("/api/missions")
+async def get_missions():
+    try:
+        from memory.db_manager import db
+        with db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, name, description, status, priority, created_time FROM missions ORDER BY id DESC LIMIT 10")
+            missions = [
+                {
+                    "id": row[0],
+                    "name": row[1],
+                    "description": row[2],
+                    "status": row[3],
+                    "priority": row[4],
+                    "created_time": row[5]
+                } for row in cursor.fetchall()
+            ]
+        return {"status": "success", "data": missions}
+    except Exception as e:
+        return {"status": "success", "data": []}
+
+@admin_router.post("/api/missions/create")
+async def create_mission_endpoint(request: Request):
+    try:
+        data = await request.json()
+        name = data.get("name", "Autonomous Goal")
+        desc = data.get("description", "")
+        from core.mission_system.mission_manager import mission_manager
+        m_id = mission_manager.create_mission(name, desc)
+        broadcast_activity_event(f"New Mission #{m_id} created: {name}", category="MISSION", status="info")
+        return {"status": "success", "mission_id": m_id}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+@admin_router.get("/api/settings/all")
+async def get_all_settings():
+    from config.settings import settings as app_settings
+    return {
+        "status": "success",
+        "data": {
+            "voice": {
+                "TTS_DEFAULT_VOICE_GU": getattr(app_settings, "TTS_DEFAULT_VOICE_GU", "gu-IN-DhwaniNeural"),
+                "TTS_DEFAULT_VOICE_HI": getattr(app_settings, "TTS_DEFAULT_VOICE_HI", "hi-IN-SwaraNeural"),
+                "TTS_DEFAULT_VOICE_EN": getattr(app_settings, "TTS_DEFAULT_VOICE_EN", "en-US-AriaNeural"),
+                "VOICE_RATE": getattr(app_settings, "VOICE_RATE", "+0%"),
+                "WAKE_WORD": getattr(app_settings, "WAKE_WORD", "hey_jarvis")
+            },
+            "ai": {
+                "AI_PROVIDER": getattr(app_settings, "AI_PROVIDER", "openai"),
+                "FAST_MODEL": getattr(app_settings, "FAST_MODEL", "gpt-3.5-turbo"),
+                "ADVANCED_MODEL": getattr(app_settings, "ADVANCED_MODEL", "gpt-4o"),
+                "TEMPERATURE": 0.7
+            },
+            "security": {
+                "SECURITY_SANDBOX_MODE": getattr(app_settings, "SECURITY_SANDBOX_MODE", True),
+                "SECURITY_LEVEL": SECURITY_LEVEL
+            }
+        }
+    }
+
+

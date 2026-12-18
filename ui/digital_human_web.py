@@ -11,20 +11,28 @@ class DigitalHumanWebEngine(QWidget):
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
         
-        self.webview = QWebEngineView(self)
+        self.webview = None
+        self.state = "IDLE"
+        self.voice_amplitude = 0.0
         
-        # Make the WebEngine background fully transparent
+    def _lazy_init_webview(self):
+        if self.webview is not None:
+            return
+            
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        from PySide6.QtWebEngineCore import QWebEngineProfile
+        
+        self.webview = QWebEngineView(self)
         self.webview.page().setBackgroundColor(Qt.transparent)
         self.webview.setAttribute(Qt.WA_OpaquePaintEvent, False)
         self.webview.setStyleSheet("background: transparent; border: none;")
-        
         self.layout.addWidget(self.webview)
         
-        # Load an empty transparent page initially to avoid connection error display
-        self.webview.setHtml("<html><body style='background: transparent;'></body></html>")
+    def load(self, url: QUrl):
+        self._lazy_init_webview()
+        self.webview.load(url)
         
-        self.state = "IDLE"
-        self.voice_amplitude = 0.0
+
         
         # Dummy timer to maintain API compatibility with main_window.py
         self.timer = QTimer(self)

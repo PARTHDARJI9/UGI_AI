@@ -424,20 +424,57 @@ ws.onmessage = (event) => {
             
             // --- 1. ElevenLabs / API Audio Fallback ---
             if (data.audio_base64) {
-                // If the backend provided a real audio file (e.g. from ElevenLabs API)
-                const audio = new Audio("data:audio/mp3;base64," + data.audio_base64);
-                if (window._lipSyncInterval) clearInterval(window._lipSyncInterval);
-                window._lipSyncInterval = setInterval(() => {
-                    lipSyncEngine.setAmplitude(Math.random() * 0.8 + 0.2);
-                }, 50);
+                // If the backend provided a real audio file (e.g. from Edge-TTS or ElevenLabs)
+                // We use a singleton audio element to avoid AudioContext source limits
+                if (!window._globalAudio) {
+                    window._globalAudio = new Audio();
+                    window._globalAudio.crossOrigin = "anonymous";
+                    window._audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    window._analyser = window._audioContext.createAnalyser();
+                    window._analyser.fftSize = 256;
+                    
+                    const source = window._audioContext.createMediaElementSource(window._globalAudio);
+                    source.connect(window._analyser);
+                    window._analyser.connect(window._audioContext.destination);
+                }
                 
-                audio.onended = () => {
-                    clearInterval(window._lipSyncInterval);
+                window._globalAudio.src = "data:audio/mp3;base64," + data.audio_base64;
+                
+                if (window._audioContext.state === 'suspended') {
+                    window._audioContext.resume();
+                }
+
+                const dataArray = new Uint8Array(window._analyser.frequencyBinCount);
+                if (window._lipSyncRAF) cancelAnimationFrame(window._lipSyncRAF);
+
+                const analyzeAudio = () => {
+                    if (window._globalAudio.paused || window._globalAudio.ended) return;
+                    
+                    window._analyser.getByteFrequencyData(dataArray);
+                    
+                    let sum = 0;
+                    for (let i = 0; i < dataArray.length; i++) {
+                        sum += dataArray[i];
+                    }
+                    let average = sum / dataArray.length;
+                    
+                    // Normalize volume (0.0 to 1.0) with a boost factor
+                    let volume = Math.min(1.0, (average / 255.0) * 3.0); 
+                    lipSyncEngine.setAmplitude(volume);
+                    
+                    window._lipSyncRAF = requestAnimationFrame(analyzeAudio);
+                };
+                
+                window._globalAudio.onended = () => {
                     lipSyncEngine.setAmplitude(0);
                     animationManager.setState('IDLE');
                     emotionEngine.setEmotion('neutral');
                 };
-                audio.play();
+                
+                window._globalAudio.play().then(() => {
+                    analyzeAudio();
+                });
+                
                 return; // Exit early since we are using real audio
             }
             
@@ -486,20 +523,24 @@ ws.onmessage = (event) => {
             utterance.rate = mods.rate;
             
             // --- 4. Play and Lip Sync ---
-            if (window._lipSyncInterval) clearInterval(window._lipSyncInterval);
-            window._lipSyncInterval = setInterval(() => {
-                lipSyncEngine.setAmplitude(Math.random() * 0.8 + 0.2);
-            }, 50);
+            // Syllable-level mock sync using Web Speech API boundary events
+            utterance.onboundary = (event) => {
+                if (event.name === 'word') {
+                    lipSyncEngine.setAmplitude(1.0);
+                    // Estimate syllable length and close mouth
+                    setTimeout(() => {
+                        lipSyncEngine.setAmplitude(0.0);
+                    }, event.charLength * 50);
+                }
+            };
 
             utterance.onend = () => {
-                clearInterval(window._lipSyncInterval);
                 lipSyncEngine.setAmplitude(0);
                 animationManager.setState('IDLE');
                 emotionEngine.setEmotion('neutral');
             };
             
             utterance.onerror = () => {
-                clearInterval(window._lipSyncInterval);
                 lipSyncEngine.setAmplitude(0);
                 animationManager.setState('IDLE');
                 emotionEngine.setEmotion('neutral');

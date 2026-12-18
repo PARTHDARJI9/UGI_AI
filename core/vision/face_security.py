@@ -57,7 +57,7 @@ class FaceSecurityManager(QObject):
             else:
                 if not self.locked and (time.time() - self.last_seen > self.timeout_seconds):
                     self.lock_system()
-            time.sleep(3) # Check every 3 seconds to save CPU
+            time.sleep(900) # Check every 15 mins to save CPU
             
     def detect_face(self):
         try:

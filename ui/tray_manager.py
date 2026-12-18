@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import QSystemTrayIcon, QMenu
 from PySide6.QtGui import QIcon, QAction, QPixmap, QColor
 from PySide6.QtCore import QCoreApplication
-from startup.windows_startup import enable_auto_start, disable_auto_start
+from startup.windows_startup import enable_auto_start, disable_auto_start, is_auto_start_enabled
 
 class AdvancedTrayManager:
     def __init__(self, main_window, pipeline_manager):
@@ -48,7 +48,7 @@ class AdvancedTrayManager:
         # Auto-Start
         self.autostart_action = QAction("Start with Windows", self.main_window)
         self.autostart_action.setCheckable(True)
-        self.autostart_action.setChecked(True) # Assume true initially
+        self.autostart_action.setChecked(is_auto_start_enabled())
         self.autostart_action.triggered.connect(self.toggle_autostart)
         self.tray_menu.addAction(self.autostart_action)
         
@@ -80,20 +80,20 @@ class AdvancedTrayManager:
             
     def open_admin_panel(self):
         try:
-            from admin_panel.window import AdminWindow
-            port = getattr(self, 'api_port', None)
-            
-            if port is None:
-                from PySide6.QtWidgets import QMessageBox
-                QMessageBox.warning(None, "Command Center Not Ready", "The UGI Core is still initializing. Please wait a few seconds for the systems to come online before opening the Command Center.")
-                return
-                
-            if not hasattr(self, 'admin_window') or self.admin_window is None:
-                self.admin_window = AdminWindow(port=port) 
-            self.admin_window.show_window()
+            if hasattr(self.main_window, 'open_dashboard'):
+                self.main_window.open_dashboard()
+            elif hasattr(self.main_window, 'toggle_interface'):
+                self.main_window.toggle_interface(target="DASH_OR_DEFAULT")
+            else:
+                from admin_panel.window import AdminWindow
+                if not hasattr(self, 'admin_window') or self.admin_window is None:
+                    self.admin_window = AdminWindow(port=5000)
+                self.admin_window.show_window()
         except Exception as e:
             from logs.logger import logger
             logger.error(f"Failed to open admin panel: {e}")
+            import webbrowser
+            webbrowser.open("http://127.0.0.1:5000/admin")
 
             
     def toggle_mute(self, checked):

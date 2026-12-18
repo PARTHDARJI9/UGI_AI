@@ -51,8 +51,12 @@ class MemoryDB:
                 for row in reversed(cursor.fetchall()):
                     self._history_cache.append({"role": row[0], "content": self._decrypt(row[1])})
                     
-                # Load Facts
+                # Load Facts (Merge legacy user_facts and new long_term_facts)
                 cursor.execute("SELECT fact FROM user_facts")
+                for row in cursor.fetchall():
+                    self._facts_cache.append(self._decrypt(row[0]))
+                
+                cursor.execute("SELECT fact FROM long_term_facts")
                 for row in cursor.fetchall():
                     self._facts_cache.append(self._decrypt(row[0]))
                     
@@ -195,6 +199,46 @@ class MemoryDB:
                         source TEXT,
                         status TEXT,
                         timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                # Phase 4 Tables: Mission System
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS missions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        description TEXT,
+                        status TEXT DEFAULT 'PENDING',
+                        priority TEXT DEFAULT 'NORMAL',
+                        created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        updated_time DATETIME DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS mission_tasks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        mission_id INTEGER,
+                        name TEXT NOT NULL,
+                        description TEXT,
+                        status TEXT DEFAULT 'PENDING',
+                        assigned_agent TEXT,
+                        result TEXT,
+                        error_msg TEXT,
+                        retry_count INTEGER DEFAULT 0,
+                        created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        updated_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY(mission_id) REFERENCES missions(id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS tool_executions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        task_id INTEGER,
+                        tool_name TEXT NOT NULL,
+                        payload TEXT,
+                        status TEXT DEFAULT 'PENDING',
+                        result TEXT,
+                        created_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY(task_id) REFERENCES mission_tasks(id)
                     )
                 """)
                 conn.commit()

@@ -1,1081 +1,231 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UGI Dashboard</title>
-    <link
-        href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&family=Orbitron:wght@400;700;900&display=swap"
-        rel="stylesheet">
+    <title>UGI AI - Autonomous Command Center</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <style>
-        .icon-glow {
-            text-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
-            margin-right: 5px;
-        }
-
-        .icon-pink {
-            color: var(--pink);
-            text-shadow: 0 0 12px var(--pink);
-            margin-right: 8px;
-        }
-
-        .icon-green {
-            color: #00ff66;
-            text-shadow: 0 0 12px #00ff66;
-            margin-right: 8px;
-        }
-
-        .icon-yellow {
-            color: #ffcc00;
-            text-shadow: 0 0 12px #ffcc00;
-            margin-right: 8px;
-        }
-
-        .page-content {
-            display: none;
-            flex: 1;
-            padding: 20px;
-            color: #fff;
-            background: rgba(0, 0, 0, 0.2);
-            border-radius: 12px;
-            margin: 0 15px 15px 15px;
-        }
-
-        .page-content.active {
-            display: flex;
-            flex-direction: column;
-        }
-    </style>
-</head>
-
-<body>
-    <!-- Background Particle Canvas -->
-    <canvas id="particles-bg"
-        style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; opacity: 0.6;"></canvas>
-
-    <!-- Top Bar -->
-    <div class="top-navbar glass-panel">
-        <div class="brand">
-            <div class="logo-icon">UGI</div>
-            <h1>UGI</h1>
-        </div>
-
-        <div class="nav-tabs" id="nav-tabs-container">
-            <div class="tab-slider" id="tab-slider"></div>
-            <button class="nav-tab active" onclick="switchTab('dashboard', this)"><svg class="icon-glow" width="16"
-                    height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                    <line x1="8" y1="21" x2="16" y2="21" />
-                    <line x1="12" y1="17" x2="12" y2="21" />
-                </svg> Dashboard</button>
-            <button class="nav-tab" onclick="switchTab('nexus', this)"><svg class="icon-glow" width="16" height="16"
-                    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <path
-                        d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                    <path d="M2 12h20" />
-                </svg> Nexus Core</button>
-            <button class="nav-tab" onclick="switchTab('modules', this)"><svg class="icon-glow" width="16" height="16"
-                    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path
-                        d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                    <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                    <line x1="12" y1="22.08" x2="12" y2="12" />
-                </svg> Modules</button>
-            <button class="nav-tab" onclick="switchTab('settings', this)"><svg class="icon-glow" width="16" height="16"
-                    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="3" />
-                    <path
-                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg> Settings</button>
-        </div>
-
-        <div class="status-indicator">
-            <div class="pulse-dot online"></div>
-            <span>Online</span>
-        </div>
-    </div>
-
-    <!-- Main Dashboard Page -->
-    <div id="page-dashboard" class="page-content active" style="padding: 0; background: transparent;">
-        <div class="dashboard-grid">
-
-            <!-- LEFT COLUMN -->
-            <div class="col-left">
-                <!-- Weather Widget -->
-                <div class="widget glass-panel">
-                    <h3 class="widget-title">WEATHER & TEMPERATURE</h3>
-                    <div class="weather-display">
-                        <div class="weather-icon"><svg class="icon-yellow" width="32" height="32" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2">
-                                <circle cx="12" cy="12" r="5" />
-                                <line x1="12" y1="1" x2="12" y2="3" />
-                                <line x1="12" y1="21" x2="12" y2="23" />
-                                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-                                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-                                <line x1="1" y1="12" x2="3" y2="12" />
-                                <line x1="21" y1="12" x2="23" y2="12" />
-                                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-                                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-                            </svg></div>
-                        <div class="weather-info">
-                            <h2 id="temp-main">--°C</h2>
-                            <p id="weather-desc">Fetching...</p>
-                            <p id="weather-feels">Feels like --°C</p>
-                            <p id="weather-humidity">Humidity: --%</p>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- News Widget -->
-                <div class="widget glass-panel">
-                    <h3 class="widget-title"><svg class="icon-pink" width="16" height="16" viewBox="0 0 24 24"
-                            fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M4 22h14a2 2 0 0 0 2-2V7.5L14.5 2H6a2 2 0 0 0-2 2v4" />
-                            <polyline points="14 2 14 8 20 8" />
-                            <path d="M2 15h10" />
-                            <path d="M2 19h10" />
-                        </svg> IMPORTANT NEWS</h3>
-                    <h4 style="color: var(--pink); font-size: 0.85rem; margin-bottom: 8px;">Top Stories For You</h4>
-                    <ul class="news-list" id="news-list">
-                        <li>Fetching latest headlines...</li>
-                    </ul>
-                </div>
-
-                <!-- Battery Widget -->
-                <div class="widget glass-panel" style="margin-top: auto;">
-                    <h3 class="widget-title">BATTERY STATUS</h3>
-                    <div class="battery-display">
-                        <div class="battery-icon"><svg class="icon-green" width="32" height="32" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2">
-                                <rect x="2" y="7" width="16" height="10" rx="2" ry="2" />
-                                <line x1="22" y1="11" x2="22" y2="13" />
-                                <line x1="6" y1="12" x2="6" y2="12" />
-                                <line x1="10" y1="12" x2="10" y2="12" />
-                                <line x1="14" y1="12" x2="14" y2="12" />
-                            </svg></div>
-                        <div>
-                            <h2 id="battery-val">100%</h2>
-                            <p id="battery-status">⚡ AC Power</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- CENTER COLUMN -->
-            <div class="col-center">
-                <h1 class="center-title">SMART BRIEFINGS</h1>
-                <p class="center-subtitle">AB ON HOTE HI, UGI BATAEGA SAB KUCH.</p>
-
-                <div class="hologram-container" id="hologram-container" style="position: relative;">
-                    <div class="orb-placeholder" id="orb-placeholder"></div>
-                    <canvas id="audio-visualizer"
-                        style="position: absolute; bottom: 0; left: 0; width: 100%; height: 60px; pointer-events: none; z-index: 10;"></canvas>
-                </div>
-
-                <div class="chat-bubble" id="chat-bubble">
-                    UGI: "Yes! UGI is here. How can I help you today?"
-                </div>
-
-                <div class="chat-controls">
-                    <button class="btn-half" onclick="quickAction('MUTE')"><svg class="icon-glow" width="14" height="14"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                            <line x1="23" y1="9" x2="17" y2="15" />
-                            <line x1="17" y1="9" x2="23" y2="15" />
-                        </svg> Mute</button>
-                    <button class="btn-half" onclick="quickAction('STOP')"><svg class="icon-glow" width="14" height="14"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path
-                                d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
-                        </svg> Interrupt</button>
-                </div>
-
-                <div class="input-area">
-                    <input type="text" id="chat-input" class="chat-input" placeholder="Type message to UGI..."
-                        onkeypress="if(event.key === 'Enter') sendMessage()">
-                    <button class="send-btn" onclick="sendMessage()">Send</button>
-                </div>
-
-                <div class="bottom-actions">
-                    <button class="icon-btn" onclick="quickAction('ORB')"><svg class="icon-glow" width="14" height="14"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                            <circle cx="12" cy="12" r="3" />
-                        </svg> Switch to Orb</button>
-                    <button class="icon-btn" onclick="quickAction('CLEAR')"><svg class="icon-glow" width="14"
-                            height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                        </svg> Clear Mem</button>
-                    <button class="stop-btn" onclick="quickAction('LOCK')"><svg class="icon-glow" width="14" height="14"
-                            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-                            <line x1="12" y1="2" x2="12" y2="12" />
-                        </svg> STOP SESSION<br><span style="font-size: 0.6rem; opacity: 0.8;">Tap to
-                            disconnect</span></button>
-                </div>
-            </div>
-
-            <!-- RIGHT COLUMN -->
-            <div class="col-right">
-                <div class="right-header">
-                    <p>START YOUR DAY</p>
-                    <h2>SMARTER</h2>
-                    <p class="sub">The moment UGI wakes up, he tells you</p>
-                    <p class="italic-pink">Just for You &lt;3</p>
-                </div>
-
-                <!-- Web-Camera Face Scanner -->
-                <div class="widget glass-panel"
-                    style="position: relative; overflow: hidden; padding: 15px; flex: 0 0 auto;">
-                    <h3 class="widget-title"
-                        style="margin-bottom: 12px; display: flex; justify-content: space-between; border-bottom: none; padding-bottom: 0;">
-                        <span style="color: #00ff66;">📷 SENTRY FEED</span> <span id="rec-indicator"
-                            style="font-size: 0.6rem; animation: pulse 1s infinite; display: none;">REC ●</span>
-                    </h3>
-                    <div id="webcam-container"
-                        style="position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; border: 1px solid rgba(0,255,102,0.3); background: #000; box-shadow: inset 0 0 20px rgba(0,255,102,0.1);">
-
-                        <!-- Start Screen Overlay -->
-                        <div id="webcam-start-screen"
-                            style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,15,5,0.9);">
-                            <button onclick="startWebcam()" class="btn-liquid"
-                                style="background: rgba(0,255,102,0.1); border: 1px solid #00ff66; color: #00ff66; padding: 8px 20px; border-radius: 5px; cursor: pointer; font-weight: bold; font-family: 'Orbitron', sans-serif; font-size: 0.8rem; letter-spacing: 1px; transition: 0.3s; box-shadow: 0 0 10px rgba(0,255,102,0.2);"
-                                onmouseover="this.style.background='rgba(0,255,102,0.3)'; this.style.boxShadow='0 0 20px rgba(0,255,102,0.5)';"
-                                onmouseout="this.style.background='rgba(0,255,102,0.1)'; this.style.boxShadow='0 0 10px rgba(0,255,102,0.2)';">START
-                                SENTRY</button>
-                        </div>
-
-                        <video id="webcam-feed" autoplay muted playsinline
-                            style="width: 100%; height: 100%; object-fit: cover; opacity: 0; filter: grayscale(20%) contrast(120%); transition: opacity 0.5s;"></video>
-
-                        <!-- HUD Overlay -->
-                        <div id="webcam-hud"
-                            style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; opacity: 0; transition: opacity 0.5s;">
-                            <!-- Corner target markers -->
-                            <div
-                                style="position: absolute; top: 10px; left: 10px; width: 15px; height: 15px; border-top: 2px solid #00ff66; border-left: 2px solid #00ff66;">
-                            </div>
-                            <div
-                                style="position: absolute; top: 10px; right: 10px; width: 15px; height: 15px; border-top: 2px solid #00ff66; border-right: 2px solid #00ff66;">
-                            </div>
-                            <div
-                                style="position: absolute; bottom: 10px; left: 10px; width: 15px; height: 15px; border-bottom: 2px solid #00ff66; border-left: 2px solid #00ff66;">
-                            </div>
-                            <div
-                                style="position: absolute; bottom: 10px; right: 10px; width: 15px; height: 15px; border-bottom: 2px solid #00ff66; border-right: 2px solid #00ff66;">
-                            </div>
-                            <!-- Scanline -->
-                            <div
-                                style="position: absolute; top: 0; left: 0; width: 100%; height: 2px; background: rgba(0,255,102,0.6); box-shadow: 0 0 10px #00ff66; animation: scanline 3s linear infinite;">
-                            </div>
-                            <!-- Status text -->
-                            <div id="webcam-status"
-                                style="position: absolute; bottom: 5px; width: 100%; text-align: center; color: #00ff66; font-family: monospace; font-size: 0.7rem; font-weight: bold; background: rgba(0,0,0,0.5);">
-                                INITIALIZING...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="widget glass-panel">
-                    <h3 class="widget-title"><svg class="icon-pink" width="14" height="14" viewBox="0 0 24 24"
-                            fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-                            <line x1="16" y1="2" x2="16" y2="6" />
-                            <line x1="8" y1="2" x2="8" y2="6" />
-                            <line x1="3" y1="10" x2="21" y2="10" />
-                        </svg> TODAY'S SCHEDULE</h3>
-                    <ul class="schedule-list">
-                        <li><span class="time">10:00 AM</span> <span class="event">System Boot</span></li>
-                        <li><span class="time">12:30 PM</span> <span class="event">Diagnostics</span></li>
-                        <li><span class="time">05:00 PM</span> <span class="event">Security Scan</span></li>
-                    </ul>
-                </div>
-
-                <div class="widget glass-panel">
-                    <h3 class="widget-title"><svg class="icon-pink" width="14" height="14" viewBox="0 0 24 24"
-                            fill="none" stroke="currentColor" stroke-width="2">
-                            <rect x="4" y="4" width="16" height="16" rx="2" ry="2" />
-                            <rect x="9" y="9" width="6" height="6" />
-                            <line x1="9" y1="1" x2="9" y2="4" />
-                            <line x1="15" y1="1" x2="15" y2="4" />
-                            <line x1="9" y1="20" x2="9" y2="23" />
-                            <line x1="15" y1="20" x2="15" y2="23" />
-                            <line x1="20" y1="9" x2="23" y2="9" />
-                            <line x1="20" y1="14" x2="23" y2="14" />
-                            <line x1="1" y1="9" x2="4" y2="9" />
-                            <line x1="1" y1="14" x2="4" y2="14" />
-                        </svg> SYSTEM INFORMATION</h3>
-                    <div class="tel-row"><span>CPU</span> <span class="tel-val" id="cpu-val">0% Normal</span></div>
-                    <div class="tel-row"><span>RAM</span> <span class="tel-val" id="ram-val">0% Normal</span></div>
-                    <div class="tel-row"><span>Network</span> <span class="tel-val" id="dl-speed">Connected</span></div>
-                    
-                    <div class="tel-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1);">
-                        <span><svg class="icon-glow" style="color: #00ff66;" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg> Mobile IP</span> <span class="tel-val" id="mobile-ip-val" style="color: #00ff66;">Fetching...</span>
-                    </div>
-                    <div class="tel-row">
-                        <span><svg class="icon-glow" style="color: #ffcc00;" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg> App PIN</span> <span class="tel-val" id="mobile-pin-val" style="color: #ffcc00; font-family: monospace; letter-spacing: 2px; font-weight: bold;">----</span>
-                    </div>
-                </div>
-
-                <div class="widget glass-panel time-widget">
-                    <div><svg class="icon-pink" width="32" height="32" viewBox="0 0 24 24" fill="none"
-                            stroke="currentColor" stroke-width="2">
-                            <circle cx="12" cy="12" r="10" />
-                            <polyline points="12 6 12 12 16 14" />
-                        </svg></div>
-                    <div>
-                        <p style="color: var(--pink); font-size: 0.7rem; font-weight: bold; margin-bottom: 2px;">TIME &
-                            DATE</p>
-                        <h2 id="clock">10:45 PM</h2>
-                        <p id="date">Saturday, 6 June 2026</p>
-                    </div>
-                </div>
-            </div>
-
-        </div>
-    </div>
-
-    <!-- Nexus Core Page -->
-    <div id="page-nexus" class="page-content glass-panel"
-        style="overflow: hidden; padding: 0; position: relative; border: none;">
-        <!-- Header Overlay -->
-        <div
-            style="position: absolute; top: 20px; left: 20px; right: 20px; z-index: 10; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;">
-            <div>
-                <h2
-                    style="color: #00e5ff; margin-bottom: 5px; text-shadow: 0 0 15px rgba(0,229,255,0.8); font-family: 'Orbitron', sans-serif; letter-spacing: 2px;">
-                    🌌 QUANTUM NEURAL NEXUS</h2>
-                <p id="matrix-text"
-                    style="color: var(--pink); font-family: monospace; font-size: 0.9rem; margin: 0; letter-spacing: 1px; text-shadow: 0 0 10px var(--pink);">
-                    ESTABLISHING MULTI-DIMENSIONAL UPLINK...</p>
-            </div>
-            <div style="text-align: right;">
-                <span
-                    style="display: inline-block; padding: 5px 10px; background: rgba(0,255,102,0.1); border: 1px solid #00ff66; color: #00ff66; border-radius: 5px; font-size: 0.8rem; animation: pulse 2s infinite; text-shadow: 0 0 5px #00ff66;">CORE
-                    UPLINK: STABLE</span>
-            </div>
-        </div>
-
-        <!-- 3D Canvas Container -->
-        <div id="nexus-3d-container"
-            style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: radial-gradient(circle at center, rgba(15,10,30,1) 0%, rgba(2,3,8,1) 100%);">
-        </div>
-
-        <!-- Left Stats Overlay -->
-        <div
-            style="position: absolute; left: 20px; top: 120px; z-index: 10; display: flex; flex-direction: column; gap: 15px; pointer-events: none;">
-            <div class="glass-panel"
-                style="border-left: 4px solid #00e5ff; padding: 15px 20px; border-radius: 0 18px 18px 0; min-width: 200px;">
-                <div
-                    style="color: #00e5ff; font-size: 0.7rem; font-weight: bold; letter-spacing: 1px; margin-bottom: 4px;">
-                    CORE TEMP</div>
-                <div style="color: #fff; font-size: 1.6rem; font-family: 'Orbitron'; font-weight: bold;">3.1<span
-                        style="font-size: 1rem; color: #888;">K</span></div>
-            </div>
-            <div class="glass-panel"
-                style="border-left: 4px solid var(--pink); padding: 15px 20px; border-radius: 0 18px 18px 0; min-width: 200px;">
-                <div
-                    style="color: var(--pink); font-size: 0.7rem; font-weight: bold; letter-spacing: 1px; margin-bottom: 4px;">
-                    QUBIT COHERENCE</div>
-                <div style="color: #fff; font-size: 1.6rem; font-family: 'Orbitron'; font-weight: bold;">99.9<span
-                        style="font-size: 1rem; color: #888;">%</span></div>
-            </div>
-            <div class="glass-panel"
-                style="border-left: 4px solid #00ff66; padding: 15px 20px; border-radius: 0 18px 18px 0; min-width: 200px;">
-                <div
-                    style="color: #00ff66; font-size: 0.7rem; font-weight: bold; letter-spacing: 1px; margin-bottom: 4px;">
-                    ACTIVE NODES</div>
-                <div style="color: #fff; font-size: 1.6rem; font-family: 'Orbitron'; font-weight: bold;">4.2<span
-                        style="font-size: 1rem; color: #888;">M</span></div>
-            </div>
-        </div>
-
-        <!-- Right Terminal Overlay -->
-        <div class="glass-panel"
-            style="position: absolute; right: 20px; top: 100px; bottom: 120px; width: 350px; padding: 20px; display: flex; flex-direction: column; font-family: monospace; z-index: 10;">
-            <div
-                style="border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; margin-bottom: 10px; display: flex; justify-content: space-between;">
-                <span
-                    style="color: var(--pink); font-weight: bold; text-shadow: 0 0 8px var(--pink);">QUANTUM_LOG_STREAM</span>
-                <span style="color: #888;">PORT: 9099</span>
-            </div>
-            <div id="nexus-terminal"
-                style="flex: 1; overflow-y: auto; color: #00e5ff; font-size: 0.8rem; line-height: 1.7; text-shadow: 0 0 5px rgba(0,229,255,0.4);">
-                <!-- Logs generated by JS -->
-            </div>
-        </div>
-
-        <!-- Elite AI Protocols (Bottom Overlay) -->
-        <div
-            style="position: absolute; bottom: 20px; left: 20px; right: 20px; z-index: 10; display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px;">
-            <div class="elite-protocol glass-panel" onclick="triggerProtocol('bio')"
-                style="padding: 15px; cursor: pointer;">
-                <h3
-                    style="color: var(--pink); font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
-                    🧬 BIO-METRIC SYNC <div class="protocol-status">OFFLINE</div>
-                </h3>
-                <p style="color: var(--text-muted); font-size: 0.75rem; margin: 0; line-height: 1.4;">Link biological
-                    vital monitors for adaptive AI responses.</p>
-            </div>
-            <div class="elite-protocol active-protocol glass-panel" onclick="triggerProtocol('predict')"
-                style="padding: 15px; cursor: pointer; border: 1.5px solid rgba(0,229,255,0.5); box-shadow: 0 0 20px rgba(0,229,255,0.2);">
-                <h3
-                    style="color: #00e5ff; font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
-                    🔮 PREDICTIVE ENGINE <div class="protocol-status"
-                        style="color:#00e5ff; text-shadow: 0 0 5px #00e5ff;">ACTIVE</div>
-                </h3>
-                <p style="color: var(--text-muted); font-size: 0.75rem; margin: 0; line-height: 1.4;">Analyze behavioral
-                    patterns to pre-execute user commands.</p>
-            </div>
-            <div class="elite-protocol glass-panel" onclick="triggerProtocol('orbital')"
-                style="padding: 15px; cursor: pointer;">
-                <h3
-                    style="color: #ffcc00; font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
-                    🌍 ORBITAL SENTRY <div class="protocol-status">STANDBY</div>
-                </h3>
-                <p style="color: var(--text-muted); font-size: 0.75rem; margin: 0; line-height: 1.4;">Connect to global
-                    satellite relays for threat detection.</p>
-            </div>
-            <div class="elite-protocol glass-panel" onclick="triggerProtocol('override')"
-                style="padding: 15px; cursor: pointer;">
-                <h3
-                    style="color: #00ff66; font-size: 0.85rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;">
-                    🧠 NEURAL OVERRIDE <div class="protocol-status">LOCKED</div>
-                </h3>
-                <p style="color: var(--text-muted); font-size: 0.75rem; margin: 0; line-height: 1.4;">Bypass hardware
-                    safety limits for maximum processing.</p>
-            </div>
-        </div>
-    </div>
-
-    <!-- Modules Page -->
-    <div id="page-modules" class="page-content glass-panel" style="overflow-y: auto;">
-        <h2 style="color: var(--pink); margin-bottom: 15px;">🧩 System Modules</h2>
-        <div
-            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; padding-right: 5px;">
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid var(--pink)'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">🗄️ Memory Vault</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Manages long-term context,
-                    learned data, and user preferences.</p>
-                <button class="btn-liquid"
-                    style="margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;"
-                    onclick="openMemoryModal()">Manage Memory</button>
-            </div>
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #00ff66'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">🛡️ Security Center</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Controls vault encryption,
-                    connection firewalls, and Sentry mode.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #00C853, #64DD17, #00C853); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;"
-                    onclick="openLogsModal()">View Logs</button>
-            </div>
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #00e5ff'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">🌐 Neural Visualizer</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Monitors active AI thought
-                    processes, latency, and token generation.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #00e5ff, #00b0ff, #00e5ff); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;"
-                    onclick="openNeuralModal()">Launch Visualizer</button>
-            </div>
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #ff375f'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">⚠️ Override Protocols</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Direct access to root
-                    configuration and emergency bypass systems.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #ff375f, #ff0033, #ff375f); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;"
-                    onclick="openOverrideModal()">Access Root</button>
-            </div>
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #ffcc00'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">✨ Features Model</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Manage experimental
-                    capabilities, plugins, and advanced tools.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #ffcc00, #ff9900, #ffcc00); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #000;"
-                    onclick="openFeaturesModal()">View Features</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #9c27b0'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">👁️ Vision AI Panel</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Access face recognition,
-                    object tracking, and advanced camera analytics.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #9c27b0, #e040fb, #9c27b0); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #fff;"
-                    onclick="openVisionModal()">Open Panel</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #3f51b5'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">🤖 Agent Center</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Manage sub-agents, monitor
-                    active tasks, and automate delegations.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #3f51b5, #5c6bc0, #3f51b5); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #fff;"
-                    onclick="openAgentModal()">Manage Agents</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #00bcd4'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">💻 Development Agents</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Spawn specialized coding agents to write, debug, and review code autonomously.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #00838f, #00bcd4, #00838f); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #fff;"
-                    onclick="openDevAgentModal()">Deploy Dev Agent</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #ffc107'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">📈 Business Agents</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Automate market research, data analysis, and financial reporting tasks.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #ff8f00, #ffc107, #ff8f00); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #000;"
-                    onclick="openBusinessAgentModal()">Deploy Business Agent</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #4caf50'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">💻 Live Console</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Direct access to the system
-                    terminal, executing raw commands in real-time.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #4caf50, #81c784, #4caf50); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #fff;"
-                    onclick="openConsoleModal()">Open Console</button>
-            </div>
-
-            <div style="padding: 20px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; transition: 0.3s;"
-                onmouseover="this.style.border='1px solid #ff9800'"
-                onmouseout="this.style.border='1px solid rgba(255,255,255,0.1)'">
-                <h3 style="color: #fff; display: flex; align-items: center; gap: 8px;">💡 Proactive Suggestions</h3>
-                <p style="color: #aaa; font-size: 0.9em; margin-top: 8px; line-height: 1.4;">Enable UGI to anticipate
-                    your needs, analyze habits, and take background actions.</p>
-                <button class="btn-liquid"
-                    style="background: linear-gradient(90deg, #ff9800, #ffb74d, #ff9800); margin-top: 15px; padding: 8px 15px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; color: #fff;"
-                    onclick="openProactiveModal()">Configure</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Settings Page (Global Control Panel) -->
-    <div id="page-settings" class="page-content glass-panel" style="overflow-y: auto;">
-        <div
-            style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 15px;">
-            <div>
-                <h2 style="color: var(--pink); margin-bottom: 5px; font-family: 'Orbitron', sans-serif;"><svg
-                        class="icon-pink" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2">
-                        <circle cx="12" cy="12" r="3" />
-                        <path
-                            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                    </svg> GLOBAL CONTROL PANEL</h2>
-                <p style="margin: 0; color: #888; font-size: 0.85rem;">Root configuration, resource allocation, and
-                    connectivity management.</p>
-            </div>
-            <button class="btn-liquid"
-                style="padding: 10px 20px; border-radius: 8px; font-weight: bold; border: none; cursor: pointer; display: flex; align-items: center; gap: 8px;"
-                onclick="saveSettings()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2">
-                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                    <polyline points="17 21 17 13 7 13 7 21" />
-                    <polyline points="7 3 7 8 15 8" />
-                </svg> APPLY CHANGES</button>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 25px;">
-
-            <!-- Interface & Behavior -->
-            <div
-                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.05); padding: 20px; border-radius: 12px;">
-                <h3
-                    style="color: #fff; margin-bottom: 15px; font-size: 1rem; display: flex; align-items: center; gap: 8px;">
-                    <svg class="icon-glow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2">
-                        <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                        <line x1="8" y1="21" x2="16" y2="21" />
-                        <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg> Interface & Behavior
-                </h3>
-
-                <div style="display: flex; flex-direction: column; gap: 15px;">
-                    <div>
-                        <label style="color: #aaa; font-size: 0.8rem; display: block; margin-bottom: 5px;">Primary
-                            Language Matrix</label>
-                        <select id="lang-select"
-                            style="width: 100%; background: rgba(255,255,255,0.05); color: #00e5ff; padding: 10px; border: 1px solid rgba(0,229,255,0.3); border-radius: 6px; font-family: monospace; outline: none;">
-                            <option value="en">ENG_US (Standard)</option>
-                            <option value="gu">GUJ_IN (Native)</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label style="color: #aaa; font-size: 0.8rem; display: block; margin-bottom: 5px;">Hologram
-                            Theme Core</label>
-                        <select id="theme-select"
-                            style="width: 100%; background: rgba(255,255,255,0.05); color: #00e5ff; padding: 10px; border: 1px solid rgba(0,229,255,0.3); border-radius: 6px; font-family: monospace; outline: none;">
-                            <option value="ios">IOS_LIQUID (Blue/Purple)</option>
-                            <option value="sivi">SIVI_MODE (Pink/Purple)</option>
-                            <option value="cyan">MATRIX_CLASSIC (Cyan/Green)</option>
-                        </select>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 5px;">
-                        <div>
-                            <div style="color: #fff; font-size: 0.9rem;">Voice Synthesizer</div>
-                            <div style="color: #888; font-size: 0.75rem;">Allow UGI to speak replies aloud</div>
-                        </div>
-                        <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Hardware Allocation -->
-            <div
-                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.05); padding: 20px; border-radius: 12px;">
-                <h3
-                    style="color: #fff; margin-bottom: 15px; font-size: 1rem; display: flex; align-items: center; gap: 8px;">
-                    <svg class="icon-glow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2">
-                        <rect x="4" y="4" width="16" height="16" rx="2" ry="2" />
-                        <rect x="9" y="9" width="6" height="6" />
-                        <line x1="9" y1="1" x2="9" y2="4" />
-                        <line x1="15" y1="1" x2="15" y2="4" />
-                        <line x1="9" y1="20" x2="9" y2="23" />
-                        <line x1="15" y1="20" x2="15" y2="23" />
-                        <line x1="20" y1="9" x2="23" y2="9" />
-                        <line x1="20" y1="14" x2="23" y2="14" />
-                        <line x1="1" y1="9" x2="4" y2="9" />
-                        <line x1="1" y1="14" x2="4" y2="14" />
-                    </svg> Hardware Allocation
-                </h3>
-
-                <div style="display: flex; flex-direction: column; gap: 20px;">
-                    <div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
-                            <label style="color: #aaa; font-size: 0.8rem;">VRAM Usage Limit</label>
-                            <span style="color: #00ff66; font-size: 0.8rem; font-family: monospace;">12 GB / 16
-                                GB</span>
-                        </div>
-                        <input type="range" min="1" max="16" value="12" style="width: 100%; accent-color: #00ff66;">
-                    </div>
-                    <div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
-                            <label style="color: #aaa; font-size: 0.8rem;">GPU Core Clock Boost</label>
-                            <span style="color: var(--pink); font-size: 0.8rem; font-family: monospace;">+150 MHz</span>
-                        </div>
-                        <input type="range" min="0" max="300" value="150"
-                            style="width: 100%; accent-color: var(--pink);">
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,42,112,0.1); padding: 10px; border: 1px solid rgba(255,42,112,0.3); border-radius: 6px;">
-                        <span style="color: #ff375f; font-size: 0.8rem; font-weight: bold;">OVERCLOCK MODE
-                            (WARNING)</span>
-                        <label class="switch"><input type="checkbox"><span class="slider round"
-                                style="background-color: rgba(255,42,112,0.3);"></span></label>
-                    </div>
-                </div>
-            </div>
-
-            <!-- External Integrations -->
-            <div
-                style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.05); padding: 20px; border-radius: 12px; grid-column: 1 / -1;">
-                <h3
-                    style="color: #fff; margin-bottom: 15px; font-size: 1rem; display: flex; align-items: center; gap: 8px;">
-                    <svg class="icon-glow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2">
-                        <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                        <polyline points="2 17 12 22 22 17" />
-                        <polyline points="2 12 12 17 22 12" />
-                    </svg> System Connections
-                </h3>
-
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px;">
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div style="color: #fff; font-size: 0.85rem;">Local Network (IoT)</div>
-                        <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div style="color: #fff; font-size: 0.85rem;">Secure Cloud Backup</div>
-                        <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div style="color: #fff; font-size: 0.85rem;">Deep Web Scraper</div>
-                        <label class="switch"><input type="checkbox"><span class="slider round"></span></label>
-                    </div>
-                </div>
-            </div>
-
-            <p id="settings-status"
-                style="grid-column: 1 / -1; color: #00ff66; font-size: 0.9rem; display: none; text-align: center; background: rgba(0,255,102,0.1); padding: 10px; border-radius: 5px; border: 1px solid #00ff66;">
-                NEURAL CONFIGURATION SAVED SUCCESSFULLY</p>
-
-        </div>
-    </div>
-
-    <!-- Memory Manager Modal -->
-    <div id="memory-modal" class="modal-overlay">
-        <div class="modal-content glass-panel">
-            <div class="modal-header">
-                <h2>🧠 Memory Core Manager</h2>
-                <button class="close-btn" onclick="closeMemoryModal()">✕</button>
-            </div>
-            <div class="modal-body">
-                <div class="memory-stats">
-                    <div class="stat-box">
-                        <span class="stat-label">Total Memories</span>
-                        <span class="stat-value">1,420</span>
-                    </div>
-                    <div class="stat-box">
-                        <span class="stat-label">Storage Used</span>
-                        <span class="stat-value">45 MB</span>
-                    </div>
-                </div>
-                <h3 style="margin: 20px 0 10px 0; color: var(--pink); font-size: 1.1rem;">Recent Contexts</h3>
-                <ul class="memory-list">
-                    <li>
-                        <div class="mem-info">
-                            <strong>User Preferences</strong>
-                            <p>User prefers iOS Dark Mode and Gujarati language.</p>
-                        </div>
-                        <button class="delete-btn">Delete</button>
-                    </li>
-                    <li>
-                        <div class="mem-info">
-                            <strong>Project Data</strong>
-                            <p>Working on UGI Dashboard UI fixes.</p>
-                        </div>
-                        <button class="delete-btn">Delete</button>
-                    </li>
-                </ul>
-            </div>
-            <div class="modal-footer">
-                <button
-                    style="background: rgba(255,55,95,0.2); border: 1px solid rgba(255,55,95,0.5); padding:10px 20px; border-radius:10px; color:#ff375f; cursor:pointer; font-weight:bold; transition: 0.3s;"
-                    onmouseover="this.style.background='#ff375f'; this.style.color='#fff';"
-                    onmouseout="this.style.background='rgba(255,55,95,0.2)'; this.style.color='#ff375f';"
-                    onclick="alert('All memory cleared!')">Clear All Memory</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Logs Manager Modal -->
-    <div id="logs-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 700px;">
-            <div class="modal-header">
-                <h2 style="color: #00ff66;">🛡️ Security & System Logs</h2>
-                <button class="close-btn" onclick="closeLogsModal()">✕</button>
-            </div>
-            <div class="modal-body">
-                <div
-                    style="background: #000; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); padding: 15px; height: 300px; overflow-y: auto; font-family: var(--font-mono); font-size: 0.85rem; color: #a38ba6; line-height: 1.6;">
-                    <div style="color: #00ff66;">[SYSTEM] Booting UGI Core v4.2.1...</div>
-                    <div style="color: #00ff66;">[SYSTEM] Initializing Neural Network... OK</div>
-                    <div>[INFO] Loading user preferences... OK</div>
-                    <div>[INFO] Connecting to local server... OK</div>
-                    <div style="color: #ff375f;">[WARN] Sentry Mode disabled by user.</div>
-                    <div>[NETWORK] Establishing secure tunnel... DONE</div>
-                    <div>[MEMORY] Context loaded: 1,420 entries.</div>
-                    <div style="color: var(--pink);">[APP] UGI Dashboard ready for interaction.</div>
-                    <br>
-                    <div
-                        style="animation: blink 1s step-end infinite; display:inline-block; width:8px; height:15px; background:#00ff66;">
-                    </div>
-                </div>
-            </div>
-            <div class="modal-footer" style="justify-content: space-between; align-items: center; margin-top: 15px;">
-                <span style="color: var(--text-muted); font-size: 0.85rem;">Status: Secure</span>
-                <button
-                    style="background: rgba(10,132,255,0.2); border: 1px solid rgba(10,132,255,0.5); padding:8px 15px; border-radius:8px; color:var(--pink); cursor:pointer; font-weight:bold; transition: 0.3s;"
-                    onmouseover="this.style.background='var(--pink)'; this.style.color='#fff';"
-                    onmouseout="this.style.background='rgba(10,132,255,0.2)'; this.style.color='var(--pink)';"
-                    onclick="alert('Exporting logs...')">Export Logs</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Neural Visualizer Modal -->
-    <div id="neural-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 600px; text-align: center;">
-            <div class="modal-header">
-                <h2 style="color: #00e5ff;">🌐 Neural Pathway Visualizer</h2>
-                <button class="close-btn" onclick="closeNeuralModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 30px 0;">
-                <div
-                    style="position: relative; width: 100%; height: 200px; display: flex; justify-content: center; align-items: center; overflow: hidden; background: radial-gradient(circle, rgba(0,229,255,0.1) 0%, transparent 70%); border-radius: 20px;">
-                    <!-- CSS Mock Node Animation -->
-                    <div
-                        style="width: 50px; height: 50px; background: #00e5ff; border-radius: 50%; box-shadow: 0 0 30px #00e5ff; animation: pulse 2s infinite;">
-                    </div>
-                    <div
-                        style="position: absolute; width: 100%; height: 2px; background: linear-gradient(90deg, transparent, #00e5ff, transparent); animation: scanline 3s linear infinite;">
-                    </div>
-                </div>
-                <div style="display: flex; justify-content: space-around; margin-top: 25px;">
-                    <div>
-                        <h3 style="color: #00e5ff; font-size: 2rem; margin: 0;">12ms</h3><span
-                            style="color: #aaa; font-size: 0.8rem;">Synapse Latency</span>
-                    </div>
-                    <div>
-                        <h3 style="color: #00e5ff; font-size: 2rem; margin: 0;">42k</h3><span
-                            style="color: #aaa; font-size: 0.8rem;">Active Tokens</span>
-                    </div>
-                    <div>
-                        <h3 style="color: #00e5ff; font-size: 2rem; margin: 0;">99.8%</h3><span
-                            style="color: #aaa; font-size: 0.8rem;">Coherence</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Override Protocols Modal -->
-    <div id="override-modal" class="modal-overlay">
-        <div class="modal-content glass-panel"
-            style="max-width: 450px; background: rgba(30, 0, 5, 0.95); border: 1px solid rgba(255, 55, 95, 0.4);">
-            <div class="modal-header" style="border-bottom: 1px solid rgba(255, 55, 95, 0.2);">
-                <h2 style="color: #ff375f;">⚠️ ROOT ACCESS</h2>
-                <button class="close-btn" onclick="closeOverrideModal()">✕</button>
-            </div>
-            <div class="modal-body" style="text-align: center; padding: 20px 0;">
-                <p style="color: #aaa; margin-bottom: 25px; line-height: 1.5;">You are attempting to access UGI Root
-                    Directives. Unauthorized bypass will trigger lockdown.</p>
-                <input type="password" placeholder="Enter Root Passcode"
-                    style="width: 100%; padding: 15px; background: rgba(0,0,0,0.5); border: 1px solid #ff375f; color: #fff; border-radius: 10px; font-size: 1.1rem; text-align: center; margin-bottom: 20px; outline: none;">
-                <button class="btn-liquid"
-                    style="width: 100%; background: #ff375f; padding: 15px; border-radius: 10px; font-size: 1.1rem; font-weight: bold; border: none; cursor: pointer; color: #fff; text-shadow: 0 2px 5px rgba(0,0,0,0.5);"
-                    onclick="alert('ACCESS DENIED: Credentials Invalid')">VERIFY & OVERRIDE</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Features Modal -->
-    <div id="features-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 600px;">
-            <div class="modal-header">
-                <h2 style="color: #ffcc00;">✨ Features Model</h2>
-                <button class="close-btn" onclick="closeFeaturesModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 10px 0;">
-                <p style="color: #aaa; margin-bottom: 20px; font-size: 0.9rem;">Enable or disable cutting-edge features
-                    for UGI.</p>
-                <div style="display: flex; flex-direction: column; gap: 15px;">
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div>
-                            <strong style="color: #fff; display: block; margin-bottom: 5px;">Holographic
-                                Projection</strong>
-                            <span style="color: #888; font-size: 0.8rem;">Project 3D UI elements into the physical
-                                space.</span>
-                        </div>
-                        <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div>
-                            <strong style="color: #fff; display: block; margin-bottom: 5px;">Quantum Entanglement
-                                Link</strong>
-                            <span style="color: #888; font-size: 0.8rem;">Zero-latency communication with remote
-                                servers.</span>
-                        </div>
-                        <label class="switch"><input type="checkbox"><span class="slider round"></span></label>
-                    </div>
-                    <div
-                        style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
-                        <div>
-                            <strong style="color: #fff; display: block; margin-bottom: 5px;">Sentience Mode
-                                (Beta)</strong>
-                            <span style="color: #888; font-size: 0.8rem;">Allow UGI to initiate conversations
-                                independently.</span>
-                        </div>
-                        <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Vision Modal -->
-    <div id="vision-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 600px; border: 1px solid rgba(156,39,176,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #e040fb;">👁️ Vision AI Panel</h2>
-                <button class="close-btn" onclick="closeVisionModal()">✕</button>
-            </div>
-            <div class="modal-body" style="text-align: center; padding: 20px 0;">
-                <p style="color: #aaa; margin-bottom: 20px;">Live Camera Analytics stream is currently offline. Awaiting
-                    Python Backend bridge.</p>
-                <div
-                    style="width:100%; height: 200px; background: rgba(0,0,0,0.5); border: 1px solid rgba(156,39,176,0.3); border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #e040fb; font-family: monospace;">
-                    [ VIDEO FEED DISCONNECTED ]</div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Agent Modal -->
-    <div id="agent-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 600px; border: 1px solid rgba(63,81,181,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #5c6bc0;">🤖 Agent Center</h2>
-                <button class="close-btn" onclick="closeAgentModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 20px 0;">
-                <p style="color: #aaa; margin-bottom: 15px;">Spawn an autonomous background agent to research or complete tasks.</p>
-                <div id="active-agents-list" style="margin-bottom: 15px; color: #888; font-size: 0.9em;"><i>No sub-agents currently active.</i></div>
-                <input type="text" id="agent-task-input" placeholder="What should the agent do? (e.g. Research quantum computing...)"
-                    style="width: 100%; padding: 12px; background: rgba(0,0,0,0.5); border: 1px solid #5c6bc0; color: #fff; border-radius: 6px; margin-bottom: 15px; font-family: 'Segoe UI', sans-serif; outline: none;">
-                <button class="btn-liquid"
-                    style="background: rgba(63,81,181,0.3); border: 1px solid #5c6bc0; padding: 10px 20px; border-radius: 8px; color: #fff; cursor: pointer; transition: 0.3s; width: 100%; font-weight: bold;"
-                    onmouseover="this.style.background='rgba(63,81,181,0.6)'"
-                    onmouseout="this.style.background='rgba(63,81,181,0.3)'" onclick="spawnAgent()">Spawn
-                    Background Agent</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Development Agent Modal -->
-    <div id="dev-agent-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 650px; border: 1px solid rgba(0,188,212,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #00bcd4;">💻 Development Agents</h2>
-                <button class="close-btn" onclick="closeDevAgentModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 20px 0;">
-                <p style="color: #aaa; margin-bottom: 15px;">Deploy specialized AI Developers to write code, review architecture, or fix bugs automatically.</p>
-                
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px;">
-                    <div style="background: rgba(0,188,212,0.1); border: 1px solid rgba(0,188,212,0.3); padding: 15px; border-radius: 8px; cursor: pointer; transition: 0.3s;"
-                        onmouseover="this.style.background='rgba(0,188,212,0.2)'" onmouseout="this.style.background='rgba(0,188,212,0.1)'">
-                        <h4 style="color: #00bcd4; margin: 0 0 5px 0;">🛠️ Architect</h4>
-                        <p style="font-size: 0.8rem; color: #aaa; margin: 0;">Designs system architecture & python backend logic.</p>
-                    </div>
-                    <div style="background: rgba(0,188,212,0.1); border: 1px solid rgba(0,188,212,0.3); padding: 15px; border-radius: 8px; cursor: pointer; transition: 0.3s;"
-                        onmouseover="this.style.background='rgba(0,188,212,0.2)'" onmouseout="this.style.background='rgba(0,188,212,0.1)'">
-                        <h4 style="color: #00bcd4; margin: 0 0 5px 0;">🎨 UI/UX Expert</h4>
-                        <p style="font-size: 0.8rem; color: #aaa; margin: 0;">Creates beautiful frontend interfaces in HTML/JS.</p>
-                    </div>
-                </div>
-
-                <div id="active-dev-agents-list" style="margin-bottom: 15px; color: #888; font-size: 0.9em;"><i>No dev agents currently coding.</i></div>
-                <textarea id="dev-agent-task-input" placeholder="What should the dev agent code? (e.g. Build a Python web scraper for news...)"
-                    style="width: 100%; height: 80px; padding: 12px; background: rgba(0,0,0,0.5); border: 1px solid #00bcd4; color: #fff; border-radius: 6px; margin-bottom: 15px; font-family: 'Segoe UI', sans-serif; outline: none; resize: none;"></textarea>
-                <button class="btn-liquid"
-                    style="background: rgba(0,188,212,0.3); border: 1px solid #00bcd4; padding: 10px 20px; border-radius: 8px; color: #fff; cursor: pointer; transition: 0.3s; width: 100%; font-weight: bold;"
-                    onmouseover="this.style.background='rgba(0,188,212,0.6)'"
-                    onmouseout="this.style.background='rgba(0,188,212,0.3)'" onclick="spawnDevAgent()">Deploy
-                    Dev Agent</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Business Agent Modal -->
-    <div id="business-agent-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 650px; border: 1px solid rgba(255,193,7,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #ffc107;">📈 Business Agents</h2>
-                <button class="close-btn" onclick="closeBusinessAgentModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 20px 0;">
-                <p style="color: #aaa; margin-bottom: 15px;">Deploy corporate AI strategists to analyze markets, competitors, and compile business reports.</p>
-                
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px;">
-                    <div style="background: rgba(255,193,7,0.1); border: 1px solid rgba(255,193,7,0.3); padding: 15px; border-radius: 8px; cursor: pointer; transition: 0.3s;"
-                        onmouseover="this.style.background='rgba(255,193,7,0.2)'" onmouseout="this.style.background='rgba(255,193,7,0.1)'">
-                        <h4 style="color: #ffc107; margin: 0 0 5px 0;">📊 Market Analyst</h4>
-                        <p style="font-size: 0.8rem; color: #aaa; margin: 0;">Analyzes current market trends and competitors.</p>
-                    </div>
-                    <div style="background: rgba(255,193,7,0.1); border: 1px solid rgba(255,193,7,0.3); padding: 15px; border-radius: 8px; cursor: pointer; transition: 0.3s;"
-                        onmouseover="this.style.background='rgba(255,193,7,0.2)'" onmouseout="this.style.background='rgba(255,193,7,0.1)'">
-                        <h4 style="color: #ffc107; margin: 0 0 5px 0;">💼 Financial Advisor</h4>
-                        <p style="font-size: 0.8rem; color: #aaa; margin: 0;">Creates financial forecasts and risk assessments.</p>
-                    </div>
-                </div>
-
-                <div id="active-biz-agents-list" style="margin-bottom: 15px; color: #888; font-size: 0.9em;"><i>No business agents currently working.</i></div>
-                <textarea id="biz-agent-task-input" placeholder="What should the business agent analyze? (e.g. Create a market analysis report for EV industry...)"
-                    style="width: 100%; height: 80px; padding: 12px; background: rgba(0,0,0,0.5); border: 1px solid #ffc107; color: #fff; border-radius: 6px; margin-bottom: 15px; font-family: 'Segoe UI', sans-serif; outline: none; resize: none;"></textarea>
-                <button class="btn-liquid"
-                    style="background: rgba(255,193,7,0.3); border: 1px solid #ffc107; padding: 10px 20px; border-radius: 8px; color: #fff; cursor: pointer; transition: 0.3s; width: 100%; font-weight: bold;"
-                    onmouseover="this.style.background='rgba(255,193,7,0.6)'"
-                    onmouseout="this.style.background='rgba(255,193,7,0.3)'" onclick="spawnBusinessAgent()">Deploy
-                    Business Agent</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Console Modal -->
-    <div id="console-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 700px; border: 1px solid rgba(76,175,80,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #81c784;">💻 Live Console</h2>
-                <button class="close-btn" onclick="closeConsoleModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 10px 0;">
-                <div id="console-output"
-                    style="background: #000; border-radius: 10px; border: 1px solid rgba(76,175,80,0.3); padding: 15px; height: 250px; overflow-y: auto; font-family: var(--font-mono); font-size: 0.85rem; color: #81c784; line-height: 1.6; text-align: left;">
-                    <div>> UGI_TERMINAL v1.0 connected.</div>
-                    <div id="console-cursor"
-                        style="animation: blink 1s step-end infinite; display:inline-block; width:8px; height:15px; background:#4caf50; vertical-align: bottom; margin-left: 5px;">
-                    </div>
-                </div>
-                <input type="text" placeholder="Enter command..."
-                    style="width: 100%; padding: 10px; background: rgba(0,0,0,0.5); border: 1px solid #4caf50; color: #fff; border-radius: 6px; margin-top: 15px; font-family: monospace; outline: none;">
-            </div>
-        </div>
-    </div>
-
-    <!-- Proactive Modal -->
-    <div id="proactive-modal" class="modal-overlay">
-        <div class="modal-content glass-panel" style="max-width: 500px; border: 1px solid rgba(255,152,0,0.5);">
-            <div class="modal-header">
-                <h2 style="color: #ffb74d;">💡 Proactive Suggestions</h2>
-                <button class="close-btn" onclick="closeProactiveModal()">✕</button>
-            </div>
-            <div class="modal-body" style="padding: 20px 0;">
-                <div
-                    style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05); margin-bottom: 15px;">
-                    <div>
-                        <strong style="color: #fff; display: block; margin-bottom: 5px;">Auto-Execution</strong>
-                        <span style="color: #888; font-size: 0.8rem;">Allow UGI to run safe scripts without
-                            asking.</span>
-                    </div>
-                    <label class="switch"><input type="checkbox"><span class="slider round"></span></label>
-                </div>
-                <div
-                    style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
-                    <div>
-                        <strong style="color: #fff; display: block; margin-bottom: 5px;">Predictive Loading</strong>
-                        <span style="color: #888; font-size: 0.8rem;">Pre-load modules based on usage habits.</span>
-                    </div>
-                    <label class="switch"><input type="checkbox" checked><span class="slider round"></span></label>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- PySide6 WebChannel Scripts -->
     <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
-    <script src="app.js"></script>
-</body>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="edex-grid-bg"></div>
+    <div class="edex-scanlines"></div>
 
+    <div class="edex-shell">
+        <!-- ================= TOP eDEX SYSTEM BAR ================= -->
+        <header class="edex-topbar">
+            <div class="topbar-left">
+                <img src="../../assets/ugi_logo.png" alt="UGI" class="brand-logo" onerror="this.style.display='none'">
+                <span class="sys-tag">UGI_OS // TERMINAL_V2</span>
+                <span class="divider">|</span>
+                <span class="persona-tag">MODE: <strong id="val-persona">NORMAL</strong></span>
+            </div>
+
+            <div class="topbar-center">
+                <span class="hud-title">AUTONOMOUS COMMAND CENTER</span>
+            </div>
+
+            <div class="topbar-right">
+                <span class="clock-readout" id="edex-clock">00:00:00</span>
+                <div class="status-pill active" id="pill-guardian">
+                    <i class="fa-solid fa-shield-halved"></i>
+                    <span>GUARDIAN: ACTIVE</span>
+                </div>
+                <div class="status-pill active">
+                    <i class="fa-solid fa-mobile-screen"></i>
+                    <span id="val-devices">0 DEVICES</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- ================= MAIN 3-COLUMN eDEX WORKSPACE ================= -->
+        <main class="edex-workspace">
+            <!-- ========== LEFT COLUMN: TELEMETRY, AWARENESS, GUARDIAN ========== -->
+            <section class="edex-col col-left">
+                <div class="edex-panel">
+                    <div class="panel-header"><span>SYSTEM TELEMETRY</span><span class="hdr-code">SYS.01</span></div>
+                    <div class="panel-content telemetry-list">
+                        <div class="telem-row">
+                            <div class="telem-top"><span>CPU LOAD</span><span class="val cyan" id="val-cpu">--%</span></div>
+                            <div class="telem-bar"><div class="telem-fill cyan-fill" id="bar-cpu" style="width: 12%"></div></div>
+                        </div>
+                        <div class="telem-row">
+                            <div class="telem-top"><span>MEMORY (RAM)</span><span class="val violet" id="val-ram">-- GB</span></div>
+                            <div class="telem-bar"><div class="telem-fill violet-fill" id="bar-ram" style="width: 35%"></div></div>
+                        </div>
+                        <div class="telem-row">
+                            <div class="telem-top"><span>STORAGE (DISK)</span><span class="val emerald" id="val-disk">--%</span></div>
+                            <div class="telem-bar"><div class="telem-fill emerald-fill" id="bar-disk" style="width: 45%"></div></div>
+                        </div>
+                        <div class="telem-row">
+                            <div class="telem-top"><span>POWER / BATT</span><span class="val amber" id="val-batt">--%</span></div>
+                            <div class="telem-bar"><div class="telem-fill amber-fill" id="bar-batt" style="width: 80%"></div></div>
+                        </div>
+                        <div class="net-split">
+                            <div class="net-box"><span>NET DL</span><strong class="val cyan" id="val-down">-- MB/s</strong></div>
+                            <div class="net-box"><span>NET UL</span><strong class="val violet" id="val-up">-- MB/s</strong></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="edex-panel">
+                    <div class="panel-header"><span>UGI AWARENESS</span><span class="hdr-code">SNS.02</span></div>
+                    <div class="panel-content list-grid">
+                        <div class="list-item"><span>USER</span><span class="val cyan">AUTHORIZED</span></div>
+                        <div class="list-item"><span>SCREEN</span><span class="val" id="val-screen">UNKNOWN</span></div>
+                        <div class="list-item"><span>CAMERA</span><span class="val" id="val-cam">INACTIVE</span></div>
+                        <div class="list-item"><span>MICROPHONE</span><span class="val cyan" id="val-mic">READY</span></div>
+                        <div class="list-item"><span>NETWORK</span><span class="val emerald">ONLINE</span></div>
+                    </div>
+                </div>
+
+                <div class="edex-panel guardian-panel">
+                    <div class="panel-header danger"><span>UGI GUARDIAN</span><span class="hdr-code">SEC.03</span></div>
+                    <div class="panel-content guardian-content">
+                        <div class="list-grid">
+                            <div class="list-item"><span>INTEGRITY</span><span class="val emerald">98%</span></div>
+                            <div class="list-item"><span>THREAT LEVEL</span><span class="val cyan">LOW</span></div>
+                            <div class="list-item"><span>TOOL ACCESS</span><span class="val amber">RESTRICTED</span></div>
+                        </div>
+
+                        <div id="sandbox-alert" class="sandbox-alert hidden">
+                            <div class="alert-title"><i class="fa-solid fa-triangle-exclamation"></i> APPROVAL REQUIRED</div>
+                            <div class="alert-cmd" id="alert-cmd-text">rm -rf C:\</div>
+                            <div class="alert-actions">
+                                <button class="btn btn-allow" onclick="resolveSandbox(true)">ALLOW</button>
+                                <button class="btn btn-deny" onclick="resolveSandbox(false)">DENY</button>
+                            </div>
+                        </div>
+
+                        <button class="btn btn-lockdown" onclick="triggerAction('LOCK')">
+                            <i class="fa-solid fa-lock"></i> EMERGENCY LOCKDOWN
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========== CENTER COLUMN: CORE HUD, NEURAL PIPELINE, TERMINAL ========== -->
+            <section class="edex-col col-center">
+                <div class="edex-panel core-panel">
+                    <div class="panel-header"><span>HOLOGRAPHIC NEURAL CORE</span><span class="hdr-code">CORE.00</span></div>
+                    <div class="core-stage">
+                        <div class="reticle reticle-tl"></div>
+                        <div class="reticle reticle-tr"></div>
+                        <div class="reticle reticle-bl"></div>
+                        <div class="reticle reticle-br"></div>
+                        <div id="three-container"></div>
+                        <div class="core-overlay">
+                            <div class="core-status" id="core-state-text">IDLE</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="edex-panel neural-panel">
+                    <div class="panel-header"><span>AI NEURAL PIPELINE &amp; BRAIN</span><span class="hdr-code">NRL.04</span></div>
+                    <div class="panel-content neural-wrap">
+                        <div class="neural-map" id="neural-map">
+                            <div class="node" id="node-voice">VOICE</div>
+                            <div class="line-h"></div>
+                            <div class="node" id="node-stt">STT</div>
+                            <div class="line-h"></div>
+                            <div class="node" id="node-intent">INTENT</div>
+                            <div class="line-h"></div>
+                            <div class="node core-node" id="node-brain">AI BRAIN</div>
+                            <div class="line-h"></div>
+                            <div class="node" id="node-tool">TOOLS</div>
+                            <div class="line-h"></div>
+                            <div class="node" id="node-auto">AUTO</div>
+                            <div class="line-h"></div>
+                            <div class="node" id="node-os">WIN_OS</div>
+                        </div>
+                        <div class="brain-strip" id="brain-panel">
+                            <div class="brain-cell"><span>INTENT</span><strong class="val cyan" id="val-intent">WAITING</strong></div>
+                            <div class="brain-cell"><span>GOAL</span><strong class="val" id="val-goal">--</strong></div>
+                            <div class="brain-cell"><span>ACTION</span><strong class="val" id="val-action">--</strong></div>
+                            <div class="brain-cell"><span>CONF</span><strong class="val emerald" id="val-conf">--</strong></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="edex-panel terminal-panel">
+                    <div class="panel-header"><span>MAIN SHELL // LIVE OUTPUT</span><span class="hdr-code">TTY.05</span></div>
+                    <div class="terminal-body">
+                        <div class="terminal" id="terminal-logs">
+                            <div class="log-entry">[SYSTEM] eDEX Command Deck Initialized.</div>
+                        </div>
+                        <div class="quick-actions">
+                            <button class="btn" onclick="triggerAction('MUTE')"><i class="fa-solid fa-microphone-slash"></i> MUTE</button>
+                            <button class="btn" onclick="triggerAction('CLEAR')"><i class="fa-solid fa-broom"></i> CLEAR</button>
+                            <button class="btn" onclick="triggerAction('STOP')"><i class="fa-solid fa-stop"></i> STOP</button>
+                            <button class="btn btn-orb" onclick="triggerAction('ORB')"><i class="fa-solid fa-circle-nodes"></i> AVATAR</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========== RIGHT COLUMN: MISSIONS, AGENTS & MEMORY, TIMELINE ========== -->
+            <section class="edex-col col-right">
+                <div class="edex-panel">
+                    <div class="panel-header"><span>MISSION CONTROL</span><span class="hdr-code">MSN.06</span></div>
+                    <div class="panel-content" id="mission-container">
+                        <div class="empty-state">NO ACTIVE MISSIONS</div>
+                    </div>
+                </div>
+
+                <div class="edex-panel">
+                    <div class="panel-header"><span>AGENTS &amp; MEMORY</span><span class="hdr-code">AGT.07</span></div>
+                    <div class="panel-content agents-memory-col">
+                        <div class="list-grid" id="agent-list">
+                            <div class="list-item"><span>RESEARCH AGENT</span><span class="val">IDLE</span></div>
+                            <div class="list-item"><span>FILE MANAGER</span><span class="val">IDLE</span></div>
+                        </div>
+                        <div class="memory-graph" id="memory-graph">
+                            <div class="empty-state">MEMORY CONSTELLATION ONLINE</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="edex-panel timeline-panel">
+                    <div class="panel-header"><span>ACTIVITY TIMELINE</span><span class="hdr-code">LOG.08</span></div>
+                    <div class="panel-content timeline-container" id="timeline">
+                        <div class="empty-state">AWAITING TELEMETRY EVENTS...</div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="app.js"></script>
+    <script>
+        (function initEdexHud() {
+            function tickClock() {
+                const el = document.getElementById('edex-clock');
+                if (el) el.textContent = new Date().toLocaleTimeString('en-GB', { hour12: false });
+            }
+            tickClock();
+            setInterval(tickClock, 1000);
+
+            function syncBars() {
+                const map = [
+                    ['val-cpu', 'bar-cpu'],
+                    ['val-disk', 'bar-disk'],
+                    ['val-batt', 'bar-batt'],
+                ];
+                map.forEach(([valId, barId]) => {
+                    const vEl = document.getElementById(valId);
+                    const bEl = document.getElementById(barId);
+                    if (!vEl || !bEl) return;
+                    const num = parseFloat(vEl.textContent);
+                    if (!isNaN(num)) {
+                        bEl.style.width = Math.max(2, Math.min(100, num)) + '%';
+                    }
+                });
+            }
+            setInterval(syncBars, 1200);
+        })();
+    </script>
+</body>
 </html>

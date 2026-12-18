@@ -10,6 +10,14 @@ from core.orchestration.job_manager import JobManager
 from core.orchestration.module_dispatcher import module_dispatcher
 from core.orchestration.workflow_coordinator import workflow_coordinator
 
+# Phase 2: Agentic OS Integration Imports
+from core.intent_engine.engine import intent_engine
+from core.context_engine.context_engine import context_engine
+from core.model_router.router import model_router
+from core.tool_manager.manager import tool_manager
+from core.mission_system.mission_manager import mission_manager
+from core.verification.verification_agent import verification_agent
+
 class CentralAIController:
     """
     NEW AI ORCHESTRATOR LAYER (Central Brain Controller)
@@ -27,6 +35,18 @@ class CentralAIController:
         """Starts the Orchestrator, spinning up the task consumer threads."""
         logger.info("[Orchestrator] Starting Central AI Controller...")
         await self.job_manager.start_workers(num_workers=3)
+        
+        # Phase 7: MCP Server Connection (Optional)
+        from core.tool_manager.mcp_client import mcp_client_manager
+        from core.config import settings
+        mcp_command = settings.get("MCP_SERVER_COMMAND")
+        if mcp_command:
+            args = settings.get("MCP_SERVER_ARGS", "").split()
+            mcp_client_manager.connect_and_register(
+                server_name="default_mcp",
+                command=mcp_command,
+                args=args
+            )
 
     async def stop(self):
         """Stops the Orchestrator gracefully."""
@@ -48,25 +68,83 @@ class CentralAIController:
         """
         Main entry point for all interactions.
         Sources can be: 'voice', 'mobile', 'background_event', 'terminal'
-        Now handles input asynchronously by placing it on the Priority Task Queue.
         """
+        import time
+        start_time = time.time()
         logger.info(f"[Orchestrator] Input received from {source}: {text_input}")
         
         # 1. Update Context Memory
         db.add_message("user", text_input)
 
-        # 2. Determine Priority
+        # 2. Intent Parsing (Phase 2 Upgrade)
+        intent_data = intent_engine.parse(text_input)
+        if intent_data:
+            intent_name = intent_data.get("intent")
+            entities = intent_data.get("entities", {})
+            logger.info(f"[Orchestrator] Intent detected: {intent_name} with {entities}")
+            
+            # Fast Path Mapping (Deterministic Execution)
+            fast_path_tools = {
+                "open_app": ("open_application", {"app_name": entities.get("app_name")}),
+                "close_window": ("close_window", {}),
+                "volume_up": ("system_control", {"action": "volume_up"}),
+                "volume_down": ("system_control", {"action": "volume_down"}),
+                "volume_mute": ("system_control", {"action": "volume_mute"}),
+                "play_youtube": ("play_youtube", {"query": entities.get("query")}),
+                # add more mappings here as tools are built
+            }
+            
+            if intent_name in fast_path_tools:
+                tool_name, kwargs = fast_path_tools[intent_name]
+                logger.info(f"[Orchestrator] Fast path routing to ToolManager: {tool_name}")
+                
+                # Execute tool synchronously or asynchronously via ToolManager
+                result = tool_manager.execute_tool(tool_name, **kwargs)
+                
+                if isinstance(result, asyncio.Task):
+                    # In case the ToolManager wrapped it in a task
+                    result = await result
+                
+                # Format friendly response based on verification result
+                if result.get("success") and result.get("verified"):
+                    # Success message is provided by the tool contract
+                    response_msg = result.get("message", "Task completed successfully.")
+                    logger.info(f"[Orchestrator] Fast path succeeded: {response_msg}")
+                    db.add_message("ugi", response_msg)
+                    return response_msg
+                else:
+                    err = result.get('message', 'Unknown error')
+                    err_code = result.get('error_code', 'ERROR')
+                    response_msg = f"Sorry, I couldn't do that. ({err_code}: {err})"
+                    logger.error(f"[Orchestrator] Fast path failed: {response_msg}")
+                    db.add_message("ugi", response_msg)
+                    
+                    elapsed = (time.time() - start_time) * 1000
+                    logger.info(f"[Telemetry] Fast path completed in {elapsed:.2f}ms")
+                    return response_msg
+
+                elapsed = (time.time() - start_time) * 1000
+                logger.info(f"[Telemetry] Fast path completed in {elapsed:.2f}ms")
+                return response_msg
+
+        # 3. Determine Priority & Complexity (Fallback to Agent LLM)
         priority = PriorityManager.evaluate_priority(source, "text_input", TaskPriority.NORMAL)
         
-        # 3. Create and Enqueue Task
+        # 4. Create and Enqueue Task
         task = Task(
             source=source,
             action="text_input",
-            payload={"text": text_input},
+            payload={
+                "text": text_input, 
+                "intent": intent_data
+            },
             priority=priority
         )
         await task_queue.enqueue(task)
-        return f"Task {task.id} queued."
+        
+        elapsed = (time.time() - start_time) * 1000
+        logger.info(f"[Telemetry] Complex routing to AIBrain queued in {elapsed:.2f}ms")
+        return f"Task {task.id} queued for reasoning."
 
     def process_event(self, event_type: str, details: dict):
         """

@@ -22,15 +22,14 @@ class MainWindow(QMainWindow):
     
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("UGI AI - Holographic AI Companion")
-        # Increased window size so the avatar is not cut off at the edges
+        self.setWindowTitle("UGI AI - Intelligent Desktop Assistant")
         self.setFixedSize(320, 420)
         
         # Setup UDP Sync for Digital Human Web Engine
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.dh_address = ('127.0.0.1', 8081)
         
-        # Transparent borderless window
+        # Frameless and Transparent Window
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         
@@ -39,12 +38,10 @@ class MainWindow(QMainWindow):
         self.central_widget.setObjectName("CentralWidget")
         self.setCentralWidget(self.central_widget)
         
-        # We will handle context menu manually on right click release
-        
-        # Layer setup (New Digital Human Engine & Holographic Orb)
         self.hologram_layer = DigitalHumanWebEngine(self.central_widget)
         self.orb_layer = HolographicOrb(self.central_widget)
-        self.dashboard_window = None # Lazy loaded
+        
+        self.dashboard_window = None # Will be initialized lazily
         
         self.current_ui_type = "GIRL"
         self.orb_layer.hide()        
@@ -79,8 +76,8 @@ class MainWindow(QMainWindow):
         self.voice_animator.timeout.connect(self.update_voice_sync)
         self.current_state = "IDLE"
         
-        # Security Lock
-        self.is_locked = True
+        # Security Lock (unlocked by default for instant local execution)
+        self.is_locked = False
         
         # Thread-safe state changes
         self.state_changed_signal.connect(self._handle_state_changed, Qt.QueuedConnection)
@@ -90,18 +87,23 @@ class MainWindow(QMainWindow):
         # Fallback removed to prevent avatar flicker
         # QTimer.singleShot(20000, self._do_reload_dh)
         
+    def _init_dashboard(self):
+        if not self.dashboard_window:
+            from ui.dashboard_window import DashboardWindow
+            pm = getattr(self, 'pipeline_manager', None)
+            self.dashboard_window = DashboardWindow(pipeline_manager=pm, main_window=self)
+
     def _do_reload_dh(self):
         from PySide6.QtCore import QUrl
         import time
         print("======== RELOADING DIGITAL HUMAN WEBVIEW ========")
         url = f"http://127.0.0.1:8085/?widget=1&t={int(time.time())}"
-        self.hologram_layer.webview.load(QUrl(url))
+        self.hologram_layer.load(QUrl(url))
         
     def _safe_set_subtitle(self, text: str):
         if text:
             self.subtitle_label.setText(text)
             self.subtitle_label.show()
-            # Hide after 10 seconds
             QTimer.singleShot(10000, self.subtitle_label.hide)
         else:
             self.subtitle_label.hide()
@@ -120,18 +122,11 @@ class MainWindow(QMainWindow):
         return False
         
     def open_text_command(self):
-        if not self.request_authentication():
-            return
-            
         from ui.text_command_dialog import TextCommandDialog
         dialog = TextCommandDialog(self)
         
-        # Center dialog on screen
-        if self.parent():
-            dialog.move(self.parent().geometry().center() - dialog.rect().center())
-            
         if dialog.exec() == QDialog.Accepted and dialog.command_text:
-            if hasattr(self, 'pipeline_manager'):
+            if hasattr(self, 'pipeline_manager') and self.pipeline_manager:
                 self.pipeline_manager.process_text_command(dialog.command_text)
 
     def safe_close(self):
@@ -140,7 +135,6 @@ class MainWindow(QMainWindow):
         print("📌 ACTION: Tame UGI ne close karyu chhe.")
         print("👋 See you next time!")
         print("="*50 + "\n")
-        # Let the pipeline know we are shutting down
         QApplication.quit()
         
     def show_context_menu(self, pos):
@@ -150,10 +144,10 @@ class MainWindow(QMainWindow):
         
         if self.current_ui_type == "GIRL":
             switch_text = "🔄 Switch to Orb Interface"
-            switch_dash = "🖥️ Switch to Dashboard"
+            switch_dash = "🖥️ Open Command Center"
         elif self.current_ui_type == "ORB":
             switch_text = "🔄 Switch to Girl Avatar"
-            switch_dash = "🖥️ Switch to Dashboard"
+            switch_dash = "🖥️ Open Command Center"
         else: # DASHBOARD
             switch_text = "🔄 Switch to Girl Avatar"
             switch_dash = "🔄 Switch to Orb Interface"
@@ -170,7 +164,6 @@ class MainWindow(QMainWindow):
         context_menu.addSeparator()
         exit_action = context_menu.addAction("❌ Exit UGI")
         
-        # Apply dark theme to menu (Formatted to avoid IDE Python parser errors)
         style = "QMenu { background-color: #111; color: white; border: 1px solid #333; "
         style += "border-radius: 8px; padding: 5px; font-family: 'Segoe UI'; font-size: 14px; } "
         style += "QMenu::item { padding: 8px 20px; border-radius: 4px; } "
@@ -192,8 +185,7 @@ class MainWindow(QMainWindow):
             if self.request_authentication():
                 self.toggle_interface(target="TOGGLE_DEFAULT")
         elif action == switch_dash_action:
-            if self.request_authentication():
-                self.toggle_interface(target="DASH_OR_DEFAULT")
+            self.open_dashboard()
         elif action == settings_action:
             if self.request_authentication():
                 self.open_settings()
@@ -205,6 +197,16 @@ class MainWindow(QMainWindow):
             dialog.move(self.parent().geometry().center() - dialog.rect().center())
         dialog.exec()
 
+    def open_dashboard(self):
+        """Dedicated method to properly show and focus the UGI Command Center Dashboard."""
+        if hasattr(self.hologram_layer, 'timer'):
+            self.hologram_layer.timer.stop()
+        if hasattr(self.orb_layer, 'timer'):
+            self.orb_layer.timer.stop()
+        self._init_dashboard()
+        if self.dashboard_window:
+            self.dashboard_window.show_window()
+
     def toggle_interface(self, target="TOGGLE_DEFAULT"):
         if target == "DASH_OR_DEFAULT":
             if self.current_ui_type != "DASHBOARD":
@@ -213,17 +215,11 @@ class MainWindow(QMainWindow):
                 self.orb_layer.hide()
                 
                 # Show Dashboard
-                if not self.dashboard_window:
-                    from ui.dashboard_window import DashboardWindow
-                    pm = getattr(self, 'pipeline_manager', None)
-                    self.dashboard_window = DashboardWindow(pipeline_manager=pm, main_window=self)
-                
-                self.dashboard_window.show()
-                # We can also keep this main window hidden
-                self.hide()
+                self.open_dashboard()
             else:
                 # Switch back from dashboard
-                self.dashboard_window.hide()
+                if self.dashboard_window:
+                    self.dashboard_window.hide()
                 self.current_ui_type = "GIRL"
                 self.orb_layer.hide()
                 self.hologram_layer.show()
@@ -255,8 +251,10 @@ class MainWindow(QMainWindow):
         
     def show_window(self):
         if self.request_authentication():
-            self.hologram_layer.timer.start()
-            self.orb_layer.timer.start()
+            if hasattr(self.hologram_layer, 'timer'):
+                self.hologram_layer.timer.start()
+            if hasattr(self.orb_layer, 'timer'):
+                self.orb_layer.timer.start()
             if self.current_ui_type == "DASHBOARD" and self.dashboard_window:
                 self.dashboard_window.show()
                 self.dashboard_window.raise_()
@@ -267,9 +265,12 @@ class MainWindow(QMainWindow):
                 self.activateWindow()
         
     def hide_window(self):
-        self.hologram_layer.timer.stop()
-        self.orb_layer.timer.stop()
-        self.voice_animator.stop()
+        if hasattr(self.hologram_layer, 'timer'):
+            self.hologram_layer.timer.stop()
+        if hasattr(self.orb_layer, 'timer'):
+            self.orb_layer.timer.stop()
+        if hasattr(self, 'voice_animator') and hasattr(self.voice_animator, 'stop'):
+            self.voice_animator.stop()
         if self.dashboard_window:
             self.dashboard_window.hide()
         self.hide()
@@ -314,23 +315,38 @@ class MainWindow(QMainWindow):
             self.status_label.setStyleSheet("color: #ffffff; font-family: 'Segoe UI', Arial; font-size: 12px; font-weight: 800; letter-spacing: 1px; background: rgba(30,30,40,180); padding: 6px 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,30);")
             self.voice_animator.stop()
             self._reset_voice_amp()
+            
+            if self.current_ui_type != "DASHBOARD" and not self.isHidden():
+                self.hide()
         elif state == AssistantState.LISTENING:
             state_name = "LISTENING"
             self.status_label.setText("LISTENING...")
             self.status_label.setStyleSheet("color: #ffffff; font-family: 'Segoe UI', Arial; font-size: 12px; font-weight: 800; letter-spacing: 1px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(0,255,170,180), stop:1 rgba(0,180,100,180)); padding: 6px 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,60);")
-            self.voice_animator.stop()
-            self._reset_voice_amp()
+            self.subtitle_signal.emit("Listening to command...")
+            self.voice_animator.start(80) # Animate orb while listening
+            
+            if self.current_ui_type != "DASHBOARD" and self.isHidden():
+                self.show()
+                self.raise_()
         elif state == AssistantState.THINKING:
             state_name = "THINKING"
             self.status_label.setText("ANALYZING...")
             self.status_label.setStyleSheet("color: #ffffff; font-family: 'Segoe UI', Arial; font-size: 12px; font-weight: 800; letter-spacing: 1px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(255,170,0,180), stop:1 rgba(200,100,0,180)); padding: 6px 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,60);")
             self.voice_animator.stop()
             self._reset_voice_amp()
+            
+            if self.current_ui_type != "DASHBOARD" and self.isHidden():
+                self.show()
+                self.raise_()
         elif state == AssistantState.SPEAKING:
             state_name = "SPEAKING"
             self.status_label.setText("SPEAKING")
             self.status_label.setStyleSheet("color: #ffffff; font-family: 'Segoe UI', Arial; font-size: 12px; font-weight: 800; letter-spacing: 1px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(0,210,255,180), stop:1 rgba(58,123,213,180)); padding: 6px 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,60);")
             self.voice_animator.start(80) 
+            
+            if self.current_ui_type != "DASHBOARD" and self.isHidden():
+                self.show()
+                self.raise_()
         elif state == AssistantState.INTERRUPTED:
             state_name = "IDLE"
             self.status_label.setText("INTERRUPTED")

@@ -3,7 +3,7 @@ export class LipSyncEngine {
         this.avatarManager = avatarManager;
         this.targetAmplitude = 0.0;
         this.currentAmplitude = 0.0;
-        this.lerpSpeed = 15.0; // Speed of mouth movement
+        this.lerpSpeed = 25.0; // Increased speed for snappier real-time sync
         
         // Typical morph target names for mouth opening
         this.mouthTargetNames = [
@@ -24,14 +24,34 @@ export class LipSyncEngine {
     update(delta) {
         if (!this.avatarManager.avatar) return;
 
-        // Determine target value
-        const randomFluctuation = this.targetAmplitude > 0.1 ? (Math.random() * 0.2 - 0.1) : 0;
-        const targetValue = Math.max(0, Math.min(1, this.targetAmplitude + randomFluctuation));
+        // No random fluctuation! Use precise target value provided by AnalyserNode
+        const targetValue = Math.max(0, Math.min(1, this.targetAmplitude));
 
-        // VRM Support
+        // Smooth out the movement
+        this.currentAmplitude += (targetValue - this.currentAmplitude) * this.lerpSpeed * delta;
+        // Clamp it to prevent floating point overshoot
+        if (this.currentAmplitude < 0.01) this.currentAmplitude = 0;
+
+        // VRM Support - Map amplitude to different visemes for variety
         if (this.avatarManager.vrm && this.avatarManager.vrm.expressionManager) {
-            this.currentAmplitude += (targetValue - this.currentAmplitude) * delta * 15;
-            this.avatarManager.vrm.expressionManager.setValue('aa', this.currentAmplitude);
+            let exp = this.avatarManager.vrm.expressionManager;
+            // Clear existing visemes
+            exp.setValue('aa', 0);
+            exp.setValue('ih', 0);
+            exp.setValue('ou', 0);
+            exp.setValue('ee', 0);
+            exp.setValue('oh', 0);
+
+            if (this.currentAmplitude > 0) {
+                // Heuristic fake phoneme mapping based on volume
+                if (this.currentAmplitude > 0.6) {
+                    exp.setValue('aa', this.currentAmplitude); // Loud = open wide (A)
+                } else if (this.currentAmplitude > 0.3) {
+                    exp.setValue('ih', this.currentAmplitude); // Medium = 'I' / 'E'
+                } else {
+                    exp.setValue('ou', this.currentAmplitude * 1.5); // Soft = 'U' / 'O'
+                }
+            }
             return;
         }
 

@@ -4,9 +4,12 @@ from PySide6.QtCore import Qt, QTimer, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QRadialGradient
 
 class OrbIndicator(QWidget):
+    """
+    Sleek, Dynamic Multi-Color Desktop Hologram Orb.
+    Synchronized in real-time with the Unified AssistantState machine.
+    """
     def __init__(self):
         super().__init__()
-        # 120x120 is enough for a small Face-ID style orb
         self.setFixedSize(120, 120)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -18,6 +21,7 @@ class OrbIndicator(QWidget):
         
         self.anim_timer = QTimer(self)
         self.anim_timer.timeout.connect(self.update_animation)
+        self.anim_timer.setInterval(33) # 30 FPS lightweight rendering
         
     def position_top_center(self):
         screen = self.screen().availableGeometry()
@@ -27,34 +31,35 @@ class OrbIndicator(QWidget):
         
     def show_orb(self):
         self.position_top_center()
-        self.anim_timer.start(16)  # ~60 FPS
+        if not self.anim_timer.isActive():
+            self.anim_timer.start(33)
         self.show()
         
     def hide_orb(self):
-        self.anim_timer.stop()
+        if self.anim_timer.isActive():
+            self.anim_timer.stop()
         self.hide()
         
     def set_state(self, new_state):
-        # Convert enum to string if needed
         state_name = new_state.name if hasattr(new_state, 'name') else str(new_state)
         self.state = state_name
-        
-        if state_name == "IDLE":
-            self.hide_orb()
-        else:
-            if self.isHidden():
-                self.show_orb()
+        # Standalone glowing orb disabled so it does not appear on startup
+        self.hide_orb()
 
     def update_animation(self):
-        # Rotation
-        if self.state == "LISTENING":
+        # Rotation speed based on state
+        if self.state in ["LISTENING", "WAKE_DETECTED"]:
             self.angle = (self.angle + 8) % 360
-        elif self.state == "THINKING":
-            self.angle = (self.angle + 4) % 360
+        elif self.state in ["PROCESSING", "THINKING"]:
+            self.angle = (self.angle + 5) % 360
+        elif self.state == "EXECUTING":
+            self.angle = (self.angle + 10) % 360
         elif self.state == "SPEAKING":
+            self.angle = (self.angle + 3) % 360
+        elif self.state == "ERROR":
             self.angle = (self.angle + 2) % 360
             
-        # Pulsing effect
+        # Pulsing breathing effect
         self.pulse += 0.05 * self.pulse_dir
         if self.pulse > 1.0:
             self.pulse = 1.0
@@ -63,7 +68,7 @@ class OrbIndicator(QWidget):
             self.pulse = 0.0
             self.pulse_dir = 1
             
-        self.update()  # Trigger repaint
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -72,22 +77,28 @@ class OrbIndicator(QWidget):
         width = self.width()
         height = self.height()
         center = QPointF(width / 2, height / 2)
-        base_radius = 40 + int(6 * self.pulse)  # Slightly larger, breathing
+        base_radius = 40 + int(6 * self.pulse)
         
-        # 1. Define colors based on state
-        if self.state == "LISTENING":
-            # Siri Listening (Rich multi-colors)
-            colors = [QColor(0, 255, 170), QColor(40, 100, 255), QColor(255, 50, 150), QColor(0, 200, 255)]
-        elif self.state == "THINKING":
-            # Siri Thinking (Warm, deep colors)
-            colors = [QColor(255, 100, 0), QColor(255, 0, 100), QColor(200, 200, 0), QColor(255, 150, 0)]
+        # 1. Dynamic Color Schemes based on Unified State
+        if self.state in ["LISTENING", "WAKE_DETECTED"]:
+            # Vibrant Cyan / Emerald Pulse (Active Listening)
+            colors = [QColor(0, 255, 170), QColor(40, 100, 255), QColor(0, 230, 255), QColor(0, 200, 255)]
+        elif self.state in ["HEARD", "PROCESSING", "THINKING"]:
+            # Warm Amber / Purple (Cognitive Processing)
+            colors = [QColor(255, 150, 0), QColor(255, 50, 100), QColor(180, 50, 255), QColor(255, 120, 0)]
+        elif self.state == "EXECUTING":
+            # Electric Neon Indigo (Hardware Action Execution)
+            colors = [QColor(0, 255, 255), QColor(120, 0, 255), QColor(0, 150, 255), QColor(255, 255, 255)]
         elif self.state == "SPEAKING":
-            # Siri Speaking (Bright energetic colors)
-            colors = [QColor(0, 255, 255), QColor(255, 0, 255), QColor(100, 100, 255), QColor(0, 255, 150)]
+            # Dynamic Magenta / Cyan Waveform (Voice Output)
+            colors = [QColor(0, 255, 255), QColor(255, 0, 200), QColor(100, 100, 255), QColor(0, 255, 150)]
+        elif self.state == "ERROR":
+            # Crimson Warning
+            colors = [QColor(255, 40, 40), QColor(200, 20, 20), QColor(255, 80, 80), QColor(150, 0, 0)]
         else:
             colors = [QColor(100, 100, 100)] * 4
             
-        # 2. Draw Soft Dark Base
+        # 2. Soft Dark Glow Base
         bg_grad = QRadialGradient(center, base_radius + 15)
         bg_grad.setColorAt(0.0, QColor(10, 10, 15, 200))
         bg_grad.setColorAt(0.6, QColor(10, 10, 15, 150))
@@ -96,45 +107,30 @@ class OrbIndicator(QWidget):
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(center, base_radius + 15, base_radius + 15)
         
-        # 3. Draw Fluid Swirling Blobs (No sharp clipping mask)
+        # 3. Fluid Swirling Blobs
         painter.setCompositionMode(QPainter.CompositionMode_Screen)
         num_blobs = len(colors)
-        time_t = self.angle / 10.0  # smooth time variable
+        blob_radius = 28 + int(4 * self.pulse)
+        orbit_radius = 14
         
         for i in range(num_blobs):
-            # Complex Lissajous motion for organic, fluid movement
-            offset_x = math.sin(time_t + (i * 1.5)) * (base_radius * 0.45)
-            offset_y = math.cos(time_t * 1.2 + (i * 2.0)) * (base_radius * 0.45)
+            blob_angle = math.radians(self.angle + (i * (360 / num_blobs)))
+            bx = center.x() + orbit_radius * math.cos(blob_angle)
+            by = center.y() + orbit_radius * math.sin(blob_angle)
             
-            blob_center = QPointF(center.x() + offset_x, center.y() + offset_y)
-            blob_radius = base_radius * 1.2  # Larger radius for smooth blur
-            
-            grad = QRadialGradient(blob_center, blob_radius)
-            
-            # Core bright spot
-            c1 = QColor(colors[i])
-            c1.setAlpha(255) 
-            grad.setColorAt(0, c1)
-            
-            # Mid soft fade
-            c2 = QColor(colors[i])
-            c2.setAlpha(120)
-            grad.setColorAt(0.5, c2)
-            
-            # Edge transparent
-            c3 = QColor(colors[i])
-            c3.setAlpha(0)
-            grad.setColorAt(1, c3)
+            grad = QRadialGradient(QPointF(bx, by), blob_radius)
+            c = colors[i]
+            grad.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), 230))
+            grad.setColorAt(0.5, QColor(c.red(), c.green(), c.blue(), 140))
+            grad.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0))
             
             painter.setBrush(grad)
-            painter.drawEllipse(blob_center, blob_radius, blob_radius)
-
-        # 4. Soft Center Core Highlight (Removes the sharp outline)
-        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        core_grad = QRadialGradient(center, base_radius * 0.5)
-        core_grad.setColorAt(0, QColor(255, 255, 255, 100))
-        core_grad.setColorAt(1, QColor(255, 255, 255, 0))
+            painter.drawEllipse(QPointF(bx, by), blob_radius, blob_radius)
+            
+        # 4. Bright Core
+        core_grad = QRadialGradient(center, 18)
+        core_grad.setColorAt(0.0, QColor(255, 255, 255, 220))
+        core_grad.setColorAt(0.5, QColor(255, 255, 255, 100))
+        core_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
         painter.setBrush(core_grad)
-        painter.drawEllipse(center, base_radius * 0.5, base_radius * 0.5)
-        
-        painter.end()
+        painter.drawEllipse(center, 18, 18)

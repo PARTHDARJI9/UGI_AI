@@ -75,21 +75,11 @@ async def execute_command(req: CommandRequest):
     return {"status": "unknown"}
 
 @app.post("/api/terminal")
-async def terminal_command(req: TerminalRequest):
-    # This requires a Bearer token in real usage, but we keep it simple for now
+async def terminal_command(req: TerminalRequest, token: None = Depends(verify_token)):
     if not PCController:
-        # Fallback if PCController is not available
-        try:
-            result = subprocess.run(["powershell", "-Command", req.command], capture_output=True, text=True, timeout=10)
-            output = result.stdout.strip()
-            error = result.stderr.strip()
-            if error and not output:
-                return {"output": f"Error: {error}"}
-            return {"output": output}
-        except Exception as e:
-            return {"output": str(e)}
-
-    output = PCController.execute_system_command(req.command, bypass_sandbox=True)
+        raise HTTPException(status_code=503, detail="PCController not loaded")
+        
+    output = PCController.execute_system_command(req.command, bypass_sandbox=False)
     return {"output": output}
 
 @app.get("/api/files")
@@ -132,7 +122,7 @@ async def chrome_profiles():
 
 def start_server():
     print("Starting PC Control API on port 8082...")
-    uvicorn.run(app, host="0.0.0.0", port=8082)
+    uvicorn.run(app, host="0.0.0.0", port=8082, log_config=None)
 
 if __name__ == "__main__":
     start_server()
