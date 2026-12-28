@@ -4,6 +4,7 @@ import '../../core/models/plan_mission.dart';
 import '../../core/planner_engine.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class SmartPlannerScreen extends StatefulWidget {
   const SmartPlannerScreen({super.key});
@@ -30,7 +31,8 @@ class _SmartPlannerScreenState extends State<SmartPlannerScreen> {
       appBar: AppBar(
         title: Text('SMART PLANNER', style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: SingleChildScrollView(
+      body: HudBackground(
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -218,6 +220,7 @@ class _SmartPlannerScreenState extends State<SmartPlannerScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 }

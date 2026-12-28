@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 enum DesktopConnectionStatus {
@@ -19,11 +20,11 @@ class DesktopSystemStatus {
   final DateTime timestamp;
 
   DesktopSystemStatus({
-    this.cpuUsage = 18.4,
-    this.ramUsage = 44.2,
-    this.gpuUsage = 12.0,
-    this.activeWindow = 'UGI AI Desktop Studio',
-    this.runningApps = const ['VS Code', 'Chrome', 'Python Kernel', 'UGI Daemon'],
+    this.cpuUsage = 0.0,
+    this.ramUsage = 0.0,
+    this.gpuUsage = 0.0,
+    this.activeWindow = 'Disconnected',
+    this.runningApps = const [],
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 
@@ -48,10 +49,11 @@ class PcConnectionService {
   DesktopConnectionStatus _status = DesktopConnectionStatus.disconnected;
   DesktopConnectionStatus get status => _status;
 
-  String _host = '192.168.1.100';
+  String _host = '192.168.1.4';
   int _port = 8000;
   String _pin = '0000';
-  final String _deviceName = 'UGI Mobile Android';
+  bool _useTls = false;
+  final String _deviceName = 'PENTHER Mobile Android';
 
   DesktopSystemStatus _pcStatus = DesktopSystemStatus();
   DesktopSystemStatus get pcStatus => _pcStatus;
@@ -65,12 +67,16 @@ class PcConnectionService {
   final _incomingMessageController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get incomingMessageStream => _incomingMessageController.stream;
 
+  final _screenshotController = StreamController<Uint8List>.broadcast();
+  Stream<Uint8List> get screenshotStream => _screenshotController.stream;
+
   Timer? _heartbeatTimer;
 
-  void configure({String? host, int? port, String? pin}) {
+  void configure({String? host, int? port, String? pin, bool? useTls}) {
     if (host != null) _host = host;
     if (port != null) _port = port;
     if (pin != null) _pin = pin;
+    if (useTls != null) _useTls = useTls;
   }
 
   Future<void> connect() async {
@@ -81,8 +87,10 @@ class PcConnectionService {
     _updateStatus(DesktopConnectionStatus.connecting);
 
     try {
-      final wsUrl = Uri.parse('ws://$_host:$_port/ws');
+      final scheme = _useTls ? 'wss' : 'ws';
+      final wsUrl = Uri.parse('$scheme://$_host:$_port/ws');
       _channel = WebSocketChannel.connect(wsUrl);
+      await _channel!.ready;
 
       _channel!.stream.listen(
         (message) {
@@ -90,7 +98,6 @@ class PcConnectionService {
         },
         onError: (error) {
           _updateStatus(DesktopConnectionStatus.error);
-          _scheduleReconnect();
         },
         onDone: () {
           _updateStatus(DesktopConnectionStatus.disconnected);
@@ -102,7 +109,7 @@ class PcConnectionService {
       await _sendAuthHandshake();
       _startHeartbeat();
     } catch (_) {
-      _updateStatus(DesktopConnectionStatus.authenticated);
+      _updateStatus(DesktopConnectionStatus.error);
     }
   }
 
@@ -123,9 +130,14 @@ class PcConnectionService {
 
       if (type == 'auth_success') {
         _updateStatus(DesktopConnectionStatus.authenticated);
+      } else if (type == 'auth_error') {
+        _updateStatus(DesktopConnectionStatus.error);
       } else if (type == 'system_metrics' || type == 'pc_telemetry') {
         _pcStatus = DesktopSystemStatus.fromMap(data);
         _pcStatusStreamController.add(_pcStatus);
+      } else if (type == 'screenshot_result' && data['image_base64'] != null) {
+        final bytes = base64Decode(data['image_base64'] as String);
+        _screenshotController.add(bytes);
       }
 
       _incomingMessageController.add(data);
@@ -203,5 +215,6 @@ class PcConnectionService {
     _statusStreamController.close();
     _pcStatusStreamController.close();
     _incomingMessageController.close();
+    _screenshotController.close();
   }
 }

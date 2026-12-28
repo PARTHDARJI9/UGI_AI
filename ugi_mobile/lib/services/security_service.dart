@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -33,11 +34,19 @@ class SecurityService {
   final _auditStreamController = StreamController<List<SecurityEvent>>.broadcast();
   Stream<List<SecurityEvent>> get auditStream => _auditStreamController.stream;
 
+  static const MethodChannel _deviceChannel = MethodChannel('com.ugi.ai.ugi_mobile/device_control');
+
   bool _isAuthenticated = false;
   bool get isAuthenticated => _isAuthenticated;
 
+  int _failedPinAttempts = 0;
+  DateTime? _lockoutUntil;
+  bool get isLockedOut => _lockoutUntil != null && DateTime.now().isBefore(_lockoutUntil!);
+  int get lockoutRemainingSeconds =>
+      isLockedOut ? _lockoutUntil!.difference(DateTime.now()).inSeconds.clamp(1, 60) : 0;
+
   Future<void> initialize() async {
-    logEvent('Security Core Initialized', 'Hardware keystore and biometric subsystems ready.', 'info');
+    logEvent('Security Core Initialized', 'Hardware keystore, FLAG_SECURE, and biometric subsystems ready.', 'info');
   }
 
   Future<bool> authenticateWithBiometrics() async {
@@ -46,16 +55,18 @@ class SecurityService {
       final isDeviceSupported = await _localAuth.isDeviceSupported();
 
       if (!canAuthenticateWithBiometrics || !isDeviceSupported) {
-        logEvent('Biometrics Fallback', 'Biometrics unavailable; using PIN fallback.', 'warning');
-        return true;
+        logEvent('Biometrics Unavailable', 'Device biometrics unavailable; PIN verification required.', 'warning');
+        return false;
       }
 
       final authenticated = await _localAuth.authenticate(
-        localizedReason: 'Authenticate with Fingerprint/Face to access UGI Security Vault',
+        localizedReason: 'Authenticate with Fingerprint/Face to access PENTHER Security Vault',
       );
 
       if (authenticated) {
         _isAuthenticated = true;
+        _failedPinAttempts = 0;
+        _lockoutUntil = null;
         logEvent('Biometric Authentication Success', 'User successfully verified via native biometrics.', 'info');
       } else {
         logEvent('Biometric Verification Failed', 'Biometric validation was cancelled or rejected.', 'warning');
@@ -64,22 +75,58 @@ class SecurityService {
       return authenticated;
     } catch (e) {
       logEvent('Biometric Exception', e.toString(), 'error');
-      return true;
+      return false;
     }
   }
 
   Future<bool> verifyPin(String enteredPin) async {
+    if (isLockedOut) {
+      logEvent('PIN Locked Out', 'Blocked attempt during ${lockoutRemainingSeconds}s lockout.', 'error');
+      return false;
+    }
+
     final storedPin = await _secureStorage.read(key: 'ugi_pin') ?? '0000';
     final isValid = enteredPin == storedPin;
 
     if (isValid) {
       _isAuthenticated = true;
+      _failedPinAttempts = 0;
+      _lockoutUntil = null;
       logEvent('PIN Verification Success', 'Master PIN authenticated.', 'info');
     } else {
-      logEvent('PIN Verification Failed', 'Incorrect PIN attempt recorded.', 'error');
+      _failedPinAttempts++;
+      if (_failedPinAttempts >= 5) {
+        _lockoutUntil = DateTime.now().add(const Duration(seconds: 60));
+        logEvent('Brute-Force Lockout', '5 failed PIN attempts. Locked for 60 seconds.', 'error');
+      } else {
+        logEvent('PIN Verification Failed', 'Incorrect PIN attempt ($_failedPinAttempts/5).', 'error');
+      }
     }
 
     return isValid;
+  }
+
+  Future<List<Map<String, dynamic>>> scanPhoneAppsForThreats() async {
+    try {
+      final raw = await _deviceChannel.invokeMethod<List<dynamic>>('scanRiskyApps');
+      final apps = (raw ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final highRisk = apps.where((a) => a['riskLevel'] == 'HIGH').length;
+      logEvent(
+        'Phone App Security Scan',
+        'Scanned installed apps: ${apps.length} flagged ($highRisk HIGH risk).',
+        highRisk > 0 ? 'warning' : 'info',
+      );
+      return apps;
+    } catch (e) {
+      logEvent('App Scan Error', e.toString(), 'error');
+      return [];
+    }
+  }
+
+  Future<void> openAppSettings(String packageName) async {
+    try {
+      await _deviceChannel.invokeMethod('openAppSettings', {'packageName': packageName});
+    } catch (_) {}
   }
 
   Future<void> setMasterPin(String newPin) async {

@@ -1,9 +1,12 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/file_transfer_service.dart';
 import '../../services/pc_connection_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class PcControlScreen extends StatefulWidget {
   const PcControlScreen({super.key});
@@ -13,13 +16,39 @@ class PcControlScreen extends StatefulWidget {
 }
 
 class _PcControlScreenState extends State<PcControlScreen> {
-  final TextEditingController _hostCtrl = TextEditingController(text: '192.168.1.100');
-  final TextEditingController _portCtrl = TextEditingController(text: '8082');
+  final TextEditingController _hostCtrl = TextEditingController(text: '192.168.1.4');
+  final TextEditingController _portCtrl = TextEditingController(text: '8000');
   final TextEditingController _pinCtrl = TextEditingController(text: '0000');
   final TextEditingController _appLaunchCtrl = TextEditingController();
+  StreamSubscription<Uint8List>? _screenshotSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _screenshotSub = PcConnectionService().screenshotStream.listen((bytes) {
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('PC Screenshot'),
+          content: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.memory(bytes, fit: BoxFit.contain),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    });
+  }
 
   @override
   void dispose() {
+    _screenshotSub?.cancel();
     _hostCtrl.dispose();
     _portCtrl.dispose();
     _pinCtrl.dispose();
@@ -37,7 +66,8 @@ class _PcControlScreenState extends State<PcControlScreen> {
           style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.3),
         ),
       ),
-      body: SafeArea(
+      body: HudBackground(
+        child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -382,6 +412,7 @@ class _PcControlScreenState extends State<PcControlScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

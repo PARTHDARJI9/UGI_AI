@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:google_mlkit_image_labeling/google_mlkit_image_labeling.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 enum VisionMode {
   ocr,
@@ -42,27 +45,45 @@ class VisionService {
     String aiSummary = '';
     List<String> objects = [];
 
-    if (mode == VisionMode.ocr || customPrompt?.toLowerCase().contains('read') == true) {
-      extractedText = 'UGI AI Core — Advanced Autonomous Mobile & Desktop Intelligence Platform.\n'
-          'Status: Online | Encryption: AES-256 | Latency: 42ms\n'
-          'Architecture: 8-Agent Team (Executive, Research, Coding, Vision, Memory, Planning, Automation, File)';
-      aiSummary = 'Successfully extracted 3 paragraph blocks and system telemetry status.';
-      objects = ['Document Text', 'System Header', 'Encryption Badges'];
-    } else if (mode == VisionMode.qrScanner) {
-      extractedText = 'UGI-DESKTOP-PAIR://192.168.1.100:8000?token=ugi_sec_99481&device=UGI_DESKTOP_PRO';
-      aiSummary = 'Decoded UGI Desktop pairing URI with encrypted authorization handshake token.';
-      objects = ['QR Code', 'Auth Matrix'];
-    } else if (mode == VisionMode.documentScan) {
-      extractedText = 'PROJECT UGI — TECHNICAL SPECIFICATION REPORT\n'
-          '1. Neural Voice Pipeline (Gujarati, Hindi, English)\n'
-          '2. Encrypted Local Memory Vault\n'
-          '3. Multi-Agent Planning Engine';
-      aiSummary = 'Document digitized with perspective correction. 3 numbered sections identified.';
-      objects = ['Document', 'Structured Header', 'Numbered List'];
+    final file = File(imagePath);
+    final hasRealFile = await file.exists();
+    final sizeKb = hasRealFile ? (await file.length() / 1024).toStringAsFixed(1) : null;
+
+    if (hasRealFile) {
+      final fileName = file.uri.pathSegments.isNotEmpty ? file.uri.pathSegments.last : 'image.jpg';
+      try {
+        final inputImage = InputImage.fromFilePath(imagePath);
+        final labeler = ImageLabeler(options: ImageLabelerOptions(confidenceThreshold: 0.55));
+        final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+
+        try {
+          final labels = await labeler.processImage(inputImage);
+          objects = labels
+              .take(5)
+              .map((l) => '${l.label} (${(l.confidence * 100).toStringAsFixed(0)}%)')
+              .toList();
+
+          final recognizedText = await textRecognizer.processImage(inputImage);
+          extractedText = recognizedText.text.trim();
+        } finally {
+          await labeler.close();
+          await textRecognizer.close();
+        }
+
+        final objDesc = objects.isNotEmpty ? objects.join(', ') : 'કોઈ સ્પષ્ટ વસ્તુ ઓળખાઈ નથી';
+        final ocrPreview = extractedText.isNotEmpty
+            ? '\nલખાણ (OCR): ${extractedText.length > 180 ? '${extractedText.substring(0, 180)}...' : extractedText}'
+            : '';
+        aiSummary = 'ફોટામાં દેખાતી વસ્તુઓ: $objDesc$ocrPreview\n($fileName, $sizeKb KB)';
+      } catch (_) {
+        extractedText = 'File: $fileName ($sizeKb KB)';
+        aiSummary = 'ફોટો કેપ્ચર થઈ ગયો છે ($fileName, $sizeKb KB).';
+        objects = ['Captured Image ($sizeKb KB)'];
+      }
     } else {
-      aiSummary = 'The visual scene shows a technical workspace featuring code editors, neural waveform telemetry, and mobile device metrics.';
-      extractedText = 'Detected IDE window, Flutter framework, and real-time CPU telemetry.';
-      objects = ['Monitor', 'Mobile Device', 'Computer Terminal', 'Neural HUD'];
+      extractedText = 'No image captured.';
+      aiSummary = 'Not available yet — please capture or pick a real image first.';
+      objects = const [];
     }
 
     final result = VisionResult(

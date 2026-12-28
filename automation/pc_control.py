@@ -474,6 +474,62 @@ class PCController:
         return f"Playing '{query}' on YouTube."
 
     @staticmethod
+    def navigate_maps(destination: str) -> str:
+        import urllib.parse
+        clean_dest = urllib.parse.quote(destination.strip())
+        url = f"https://www.google.com/maps/dir/?api=1&destination={clean_dest}"
+        try:
+            subprocess.Popen(f'start "" "{url}"', shell=True)
+        except Exception:
+            webbrowser.open(url)
+        return f"Opened Google Maps directions to '{destination}'."
+
+    @staticmethod
+    def open_whatsapp_chat(target: str = "", message: str = "") -> str:
+        import json
+        import re
+        import urllib.parse
+
+        raw_target = (target or "").strip()
+        digits = re.sub(r"[^0-9]", "", raw_target)
+
+        # Optional local contacts lookup in data/contacts.json
+        if len(digits) < 8 and raw_target:
+            contacts_path = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "data",
+                "contacts.json",
+            )
+            if os.path.exists(contacts_path):
+                try:
+                    with open(contacts_path, "r", encoding="utf-8") as f:
+                        contacts = json.load(f)
+                    q = raw_target.lower()
+                    for name, phone in contacts.items():
+                        if q in str(name).lower():
+                            digits = re.sub(r"[^0-9]", "", str(phone))
+                            break
+                except Exception:
+                    pass
+
+        if len(digits) == 10:
+            digits = f"91{digits}"
+
+        encoded_msg = urllib.parse.quote(message.strip()) if message else ""
+        if len(digits) >= 10:
+            url = f"https://web.whatsapp.com/send?phone={digits}"
+            if encoded_msg:
+                url += f"&text={encoded_msg}"
+        else:
+            url = "https://web.whatsapp.com/"
+
+        try:
+            subprocess.Popen(f'start "" "{url}"', shell=True)
+        except Exception:
+            webbrowser.open(url)
+        return f"Opened WhatsApp chat for '{raw_target or 'Web'}'."
+
+    @staticmethod
     def system_control(action: str, extra: str = None):
         import ctypes
         t_start = time.time()
@@ -482,6 +538,9 @@ class PCController:
         VK_VOLUME_MUTE = 0xAD
         VK_VOLUME_DOWN = 0xAE
         VK_VOLUME_UP = 0xAF
+        VK_MEDIA_NEXT_TRACK = 0xB0
+        VK_MEDIA_PREV_TRACK = 0xB1
+        VK_MEDIA_PLAY_PAUSE = 0xB3
         
         if action == "volume_up":
             for _ in range(5):
@@ -494,6 +553,15 @@ class PCController:
         elif action == "volume_mute":
             ctypes.windll.user32.keybd_event(VK_VOLUME_MUTE, 0, 0, 0)
             ctypes.windll.user32.keybd_event(VK_VOLUME_MUTE, 0, 2, 0)
+        elif action == "media_next":
+            ctypes.windll.user32.keybd_event(VK_MEDIA_NEXT_TRACK, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(VK_MEDIA_NEXT_TRACK, 0, 2, 0)
+        elif action == "media_prev":
+            ctypes.windll.user32.keybd_event(VK_MEDIA_PREV_TRACK, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(VK_MEDIA_PREV_TRACK, 0, 2, 0)
+        elif action in ("media_pause", "media_play", "media_play_pause"):
+            ctypes.windll.user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 0, 0)
+            ctypes.windll.user32.keybd_event(VK_MEDIA_PLAY_PAUSE, 0, 2, 0)
         elif action == "minimize_all":
             # Win + D
             VK_LWIN = 0x5B

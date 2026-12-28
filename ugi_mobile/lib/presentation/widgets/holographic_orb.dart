@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/constants/ugi_constants.dart';
 import '../../core/theme/ugi_theme.dart';
+import '../../core/ugi_core.dart';
 import '../../services/voice_service.dart';
 
 class HolographicOrb extends StatefulWidget {
@@ -51,21 +52,34 @@ class _HolographicOrbState extends State<HolographicOrb>
           builder: (context, soundSnap) {
             final soundLevel = soundSnap.data ?? 0.0;
 
-            return GestureDetector(
-              onTap: widget.onTap,
-              child: AnimatedBuilder(
-                animation: _controller,
-                builder: (context, child) {
-                  return CustomPaint(
-                    size: Size(widget.size, widget.size),
-                    painter: _OrbPainter(
-                      progress: _controller.value,
-                      state: state,
-                      soundLevel: soundLevel,
-                    ),
-                  );
-                },
-              ),
+            return StreamBuilder<AvatarDisplayMode>(
+              stream: UgiCore().avatarModeStream,
+              initialData: UgiCore().avatarMode,
+              builder: (context, modeSnap) {
+                final avatarMode = modeSnap.data ?? AvatarDisplayMode.holographicOrb;
+                return GestureDetector(
+                  onTap: widget.onTap,
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, child) {
+                      return CustomPaint(
+                        size: Size(widget.size, widget.size),
+                        painter: avatarMode == AvatarDisplayMode.digitalHuman3D
+                            ? _Robot3DPainter(
+                                progress: _controller.value,
+                                state: state,
+                                soundLevel: soundLevel,
+                              )
+                            : _OrbPainter(
+                                progress: _controller.value,
+                                state: state,
+                                soundLevel: soundLevel,
+                              ),
+                      );
+                    },
+                  ),
+                );
+              },
             );
           },
         );
@@ -184,6 +198,148 @@ class _OrbPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OrbPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.state != state ||
+        oldDelegate.soundLevel != soundLevel;
+  }
+}
+
+class _Robot3DPainter extends CustomPainter {
+  final double progress;
+  final VoiceState state;
+  final double soundLevel;
+
+  _Robot3DPainter({
+    required this.progress,
+    required this.state,
+    required this.soundLevel,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = (size.width / 2) * 0.62;
+    final hoverY = math.sin(progress * math.pi * 2) * 2.5;
+    final hc = Offset(c.dx, c.dy + hoverY);
+
+    final glowColor = state == VoiceState.listening
+        ? UgiTheme.emerald
+        : state == VoiceState.thinking
+            ? UgiTheme.amber
+            : state == VoiceState.error
+                ? UgiTheme.rose
+                : UgiTheme.cyan;
+
+    // 1. 3D Outer Holographic Halo
+    final aura = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          glowColor.withValues(alpha: 0.35 + soundLevel * 0.25),
+          const Color(0xFF0055FF).withValues(alpha: 0.12),
+          Colors.transparent,
+        ],
+      ).createShader(Rect.fromCircle(center: hc, radius: r * 1.55));
+    canvas.drawCircle(hc, r * 1.55, aura);
+
+    // 2. Cyber-Panther Ear Fins (3D metallic)
+    final earPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF3E4C5E), Color(0xFF141B24)],
+      ).createShader(Rect.fromCircle(center: hc, radius: r));
+
+    final leftEar = Path()
+      ..moveTo(hc.dx - r * 0.62, hc.dy - r * 0.25)
+      ..lineTo(hc.dx - r * 0.85, hc.dy - r * 0.92)
+      ..lineTo(hc.dx - r * 0.30, hc.dy - r * 0.65)
+      ..close();
+    final rightEar = Path()
+      ..moveTo(hc.dx + r * 0.62, hc.dy - r * 0.25)
+      ..lineTo(hc.dx + r * 0.85, hc.dy - r * 0.92)
+      ..lineTo(hc.dx + r * 0.30, hc.dy - r * 0.65)
+      ..close();
+    canvas.drawPath(leftEar, earPaint);
+    canvas.drawPath(rightEar, earPaint);
+
+    // 3. 3D Sculpted Helmet / Armor Head
+    final headRect = Rect.fromCenter(center: hc, width: r * 1.48, height: r * 1.52);
+    final headPath = Path()
+      ..moveTo(hc.dx, hc.dy - r * 0.78)
+      ..lineTo(hc.dx + r * 0.66, hc.dy - r * 0.45)
+      ..lineTo(hc.dx + r * 0.72, hc.dy + r * 0.18)
+      ..lineTo(hc.dx + r * 0.38, hc.dy + r * 0.74)
+      ..lineTo(hc.dx, hc.dy + r * 0.84)
+      ..lineTo(hc.dx - r * 0.38, hc.dy + r * 0.74)
+      ..lineTo(hc.dx - r * 0.72, hc.dy + r * 0.18)
+      ..lineTo(hc.dx - r * 0.66, hc.dy - r * 0.45)
+      ..close();
+
+    final headFill = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF2D3949), Color(0xFF131922), Color(0xFF0A0E14)],
+      ).createShader(headRect);
+    canvas.drawPath(headPath, headFill);
+
+    final headEdge = Paint()
+      ..color = glowColor.withValues(alpha: 0.7)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    canvas.drawPath(headPath, headEdge);
+
+    // 4. Visor Plate
+    final visorPath = Path()
+      ..moveTo(hc.dx - r * 0.56, hc.dy - r * 0.18)
+      ..lineTo(hc.dx, hc.dy - r * 0.05)
+      ..lineTo(hc.dx + r * 0.56, hc.dy - r * 0.18)
+      ..lineTo(hc.dx + r * 0.48, hc.dy + r * 0.16)
+      ..lineTo(hc.dx, hc.dy + r * 0.22)
+      ..lineTo(hc.dx - r * 0.48, hc.dy + r * 0.16)
+      ..close();
+    canvas.drawPath(visorPath, Paint()..color = const Color(0xFF05080D));
+
+    // 5. Glowing 3D Cyber Eyes + Forehead Core
+    final eyePaint = Paint()
+      ..color = glowColor
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(hc.dx - r * 0.26, hc.dy + r * 0.01), width: r * 0.26, height: r * 0.10),
+        const Radius.circular(3),
+      ),
+      eyePaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(hc.dx + r * 0.26, hc.dy + r * 0.01), width: r * 0.26, height: r * 0.10),
+        const Radius.circular(3),
+      ),
+      eyePaint,
+    );
+    canvas.drawCircle(Offset(hc.dx, hc.dy - r * 0.44), r * 0.09, eyePaint);
+
+    // 6. Articulated Jaw Voice Equalizer
+    final barCount = 5;
+    for (int i = 0; i < barCount; i++) {
+      final amp = state == VoiceState.speaking
+          ? (0.35 + 0.65 * ((math.sin(progress * math.pi * 6 + i) + 1) / 2))
+          : (0.2 + soundLevel * 0.8);
+      final bx = hc.dx + (i - 2) * (r * 0.13);
+      final bh = r * 0.18 * amp;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(bx, hc.dy + r * 0.48), width: r * 0.07, height: bh.clamp(3.0, r * 0.22)),
+          const Radius.circular(2),
+        ),
+        Paint()..color = glowColor.withValues(alpha: 0.9),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _Robot3DPainter oldDelegate) {
     return oldDelegate.progress != progress ||
         oldDelegate.state != state ||
         oldDelegate.soundLevel != soundLevel;

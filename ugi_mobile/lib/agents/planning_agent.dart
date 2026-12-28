@@ -32,17 +32,9 @@ class PlanningAgent extends BaseAgent {
 
     String reply;
     if (query.language == AssistantLanguage.gujarati) {
-      reply = 'યોજના તૈયાર કરવામાં આવી છે: "${query.prompt}" માટે ૪ મુખ્ય તબક્કા:\n\n'
-          '૧. [Research] આર્કિટેક્ચર અને જરૂરિયાતોનું વિશ્લેષણ\n'
-          '૨. [Coding] કોર ફ્લટર સર્વિસીસનું નિર્માણ\n'
-          '૩. [Vision & Voice] નેચરલ યુઝર ઇન્ટરફેસનું સંકલન\n'
-          '૪. [Verification] શૂન્ય એરર સાથે ચકાસણી';
+      reply = 'Not available yet — AI મિશન પ્લાનર માટે ઓનલાઇન LLM જોડેલું નથી. લોકલ પ્લાન બનાવવા માટે Smart Planner સ્ક્રીન વાપરો.';
     } else {
-      reply = 'Mission Plan Synthesized for "${query.prompt}":\n\n'
-          '• Phase 1 [Research]: Architectural benchmark and dependency verification.\n'
-          '• Phase 2 [Coding]: Implementation of Flutter services and state machines.\n'
-          '• Phase 3 [Vision & Voice]: Neural voice HUD and camera integration.\n'
-          '• Phase 4 [Verification]: Automated diagnostics & zero-error compilation check.';
+      reply = 'Not available yet — AI planning requires an online LLM API. Use the Smart Planner screen for local task plans.';
     }
 
     return AgentResponse(

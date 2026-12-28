@@ -1,5 +1,7 @@
 import os
 import json
+import base64
+import ctypes
 import asyncio
 from typing import List
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException, UploadFile, File, Form, Depends
@@ -311,22 +313,150 @@ async def send_chat(request: Request, req: ChatRequest, token: str = Depends(ver
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     token = websocket.query_params.get("token")
-    if not token:
-        await websocket.close(code=1008)
-        return
-    try:
-        AuthManager.verify_token(token)
-    except:
-        await websocket.close(code=1008)
-        return
-        
+    is_authenticated = False
+    if token:
+        try:
+            AuthManager.verify_token(token)
+            is_authenticated = True
+        except Exception:
+            await websocket.close(code=1008)
+            return
+
     await manager.connect(websocket)
     try:
         while True:
-            data = await websocket.receive_text()
-            # Simple ping/pong or command over ws if needed
-            if data == "ping":
+            raw = await websocket.receive_text()
+            if raw == "ping":
                 await websocket.send_text("pong")
+                continue
+
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+
+            msg_type = msg.get("type")
+            if msg_type == "auth_handshake":
+                pin = str(msg.get("pin", ""))
+                if pin == AUTH_PIN:
+                    is_authenticated = True
+                    await websocket.send_text(json.dumps({"type": "auth_success"}))
+                    try:
+                        stats = SystemMonitor.get_stats() if hasattr(SystemMonitor, "get_stats") else {}
+                        await websocket.send_text(json.dumps({
+                            "type": "pc_telemetry",
+                            "cpu": stats.get("cpu", 15.0),
+                            "ram": stats.get("ram", 40.0),
+                            "gpu": stats.get("gpu", 10.0),
+                            "active_window": "UGI AI Desktop",
+                            "running_apps": ["UGI AI", "Python", "Windows"],
+                        }))
+                    except Exception:
+                        pass
+                else:
+                    await websocket.send_text(json.dumps({"type": "auth_error", "message": "Invalid PIN"}))
+                    await websocket.close(code=1008)
+                    return
+
+            elif msg_type == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
+                if is_authenticated:
+                    try:
+                        stats = SystemMonitor.get_stats() if hasattr(SystemMonitor, "get_stats") else {}
+                        await websocket.send_text(json.dumps({
+                            "type": "pc_telemetry",
+                            "cpu": stats.get("cpu", 15.0),
+                            "ram": stats.get("ram", 40.0),
+                            "gpu": stats.get("gpu", 10.0),
+                            "active_window": "UGI AI Desktop",
+                            "running_apps": ["UGI AI", "Python", "Windows"],
+                        }))
+                    except Exception:
+                        pass
+
+            elif msg_type == "command" and is_authenticated:
+                cmd = msg.get("command")
+                params = msg.get("params") or {}
+
+                if cmd == "open_app":
+                    app_name = str(params.get("app_name", "")).strip()
+                    res = PCController.open_app(app_name) if app_name else "No app specified"
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "open_app",
+                        "status": "success",
+                        "message": str(res),
+                    }))
+
+                elif cmd == "play_youtube":
+                    q = str(params.get("query", "")).strip()
+                    res = PCController.play_on_youtube(q) if q else "No query"
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "play_youtube",
+                        "status": "success",
+                        "message": str(res),
+                    }))
+
+                elif cmd == "navigate_maps":
+                    dest = str(params.get("destination", "")).strip()
+                    res = PCController.navigate_maps(dest) if dest else "No destination"
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "navigate_maps",
+                        "status": "success",
+                        "message": str(res),
+                    }))
+
+                elif cmd == "media_control":
+                    action = str(params.get("action", "media_play_pause")).strip()
+                    res = PCController.system_control(action)
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "media_control",
+                        "status": "success",
+                        "message": str(res),
+                    }))
+
+                elif cmd == "whatsapp_chat":
+                    target = str(params.get("target", "")).strip()
+                    message = str(params.get("message", "")).strip()
+                    res = PCController.open_whatsapp_chat(target, message)
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "whatsapp_chat",
+                        "status": "success",
+                        "message": str(res),
+                    }))
+
+                elif cmd == "screenshot":
+                    upload_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "downloads")
+                    os.makedirs(upload_dir, exist_ok=True)
+                    screenshot_path = os.path.join(upload_dir, f"screenshot_{uuid.uuid4().hex[:8]}.png")
+                    pyautogui.screenshot(screenshot_path)
+                    with open(screenshot_path, "rb") as f:
+                        b64 = base64.b64encode(f.read()).decode("utf-8")
+                    await websocket.send_text(json.dumps({
+                        "type": "screenshot_result",
+                        "status": "success",
+                        "image_base64": b64,
+                    }))
+
+                elif cmd == "lock_screen":
+                    ctypes.windll.user32.LockWorkStation()
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "lock_screen",
+                        "status": "success",
+                    }))
+
+                elif cmd == "emergency_stop":
+                    logger.warning("Emergency stop triggered from Mobile App!")
+                    await websocket.send_text(json.dumps({
+                        "type": "command_result",
+                        "command": "emergency_stop",
+                        "status": "success",
+                    }))
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception as e:

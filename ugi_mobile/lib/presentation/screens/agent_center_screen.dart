@@ -6,6 +6,7 @@ import '../../core/constants/ugi_constants.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/voice_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class AgentCenterScreen extends StatefulWidget {
   const AgentCenterScreen({super.key});
@@ -24,7 +25,8 @@ class _AgentCenterScreenState extends State<AgentCenterScreen> {
       appBar: AppBar(
         title: Text('8-AGENT TEAM CENTER', style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: ListView(
+      body: HudBackground(
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           GlassCard(
@@ -164,6 +166,7 @@ class _AgentCenterScreenState extends State<AgentCenterScreen> {
           }),
         ],
       ),
+    ),
     );
   }
 

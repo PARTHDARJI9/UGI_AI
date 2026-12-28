@@ -5,6 +5,7 @@ import '../../core/models/task_item.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/task_reminder_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class TasksRemindersScreen extends StatefulWidget {
   const TasksRemindersScreen({super.key});
@@ -35,7 +36,8 @@ class _TasksRemindersScreenState extends State<TasksRemindersScreen> {
       appBar: AppBar(
         title: Text('TASKS & REMINDERS', style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: Column(
+      body: HudBackground(
+        child: Column(
         children: [
           // 1. Natural Language Task Creator
           Padding(
@@ -223,6 +225,7 @@ class _TasksRemindersScreenState extends State<TasksRemindersScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }

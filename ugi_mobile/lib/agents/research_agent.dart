@@ -32,13 +32,9 @@ class ResearchAgent extends BaseAgent {
 
     String reply;
     if (query.language == AssistantLanguage.gujarati) {
-      reply = 'સંશોધન પૂર્ણ થયું: "${query.prompt}" અંગે ચકાસાયેલ માહિતી:\n\n'
-          '• મુખ્ય તારણ: શ્રેષ્ઠ મોબાઇલ AI આર્કિટેક્ચર માટે ઑફલાઇન-પ્રથમ SQLite અને મલ્ટી-એજન્ટ રાઉટીંગ સૌથી વધુ વિશ્વસનીય છે.\n'
-          '• સંદર્ભ: [1] Flutter SDK Engine, [2] Android Neural Hardware Docs, [3] UGI Knowledge Graph.';
+      reply = 'Not available yet — "${query.prompt}" માટે લાઇવ વેબ/AI રિસર્ચ API જોડેલું નથી. બ્રાઉઝરમાં શોધવા માટે "Search ${query.prompt}" કહો.';
     } else {
-      reply = 'Research Intelligence Report on "${query.prompt}":\n\n'
-          '• Key Finding: Implementing modular specialist agents with a central context engine guarantees optimal speed, clean separation of concerns, and deterministic execution.\n'
-          '• Citations: [1] IEEE AI Systems, [2] Mobile Edge Telemetry, [3] UGI Research Base.';
+      reply = 'Not available yet — live web research requires an online search/LLM API key. Say "Search ${query.prompt}" to open it in your browser.';
     }
 
     return AgentResponse(

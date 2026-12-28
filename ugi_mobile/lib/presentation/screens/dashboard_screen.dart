@@ -1,32 +1,35 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import '../../main.dart';
+import '../widgets/siri_live_overlay.dart';
 import '../../core/constants/ugi_constants.dart';
 import '../../core/models/device_telemetry.dart';
-import '../../core/models/task_item.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../core/ugi_core.dart';
+import '../../services/device_control_service.dart';
 import '../../services/device_intelligence_service.dart';
 import '../../services/dynamic_island_service.dart';
-import '../../services/memory_vault_service.dart';
+import '../../services/notes_service.dart';
 import '../../services/pc_connection_service.dart';
 import '../../services/proactive_assistant_service.dart';
 import '../../services/task_reminder_service.dart';
 import '../../services/voice_service.dart';
-import '../widgets/digital_human_avatar.dart';
-import '../widgets/glass_card.dart';
 import '../widgets/holographic_orb.dart';
+import '../widgets/hud_widgets.dart';
 import '../widgets/jarvis_app_bar.dart';
-import '../widgets/quick_action_bar.dart';
 import 'agent_center_screen.dart';
 import 'automation_screen.dart';
 import 'developer_diagnostics_screen.dart';
 import 'knowledge_hub_screen.dart';
-import 'memory_vault_screen.dart';
 import 'pc_control_screen.dart';
 import 'security_screen.dart';
 import 'smart_notes_screen.dart';
 import 'smart_planner_screen.dart';
 import 'tasks_reminders_screen.dart';
+import 'vault_lock_screen.dart';
 import 'vision_screen.dart';
 import 'voice_screen.dart';
 
@@ -40,14 +43,51 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   int _bottomNavIndex = 0;
   bool _hasOverlayPerm = true;
+  bool _holdListening = false;
+  String _holdTranscript = '';
+  StreamSubscription<void>? _shakeSub;
+  bool _voiceModalOpen = false;
+  String _weatherSummary = 'GPS / Offline';
+  bool _loadingWeather = false;
+  int _pendingTasksCount = 0;
+  int _expenseNotesCount = 0;
 
   @override
   void initState() {
     super.initState();
     _checkOverlayPermission();
+    _refreshWeather();
+    _refreshBriefingCounts();
     Future.delayed(const Duration(milliseconds: 600), () {
       VoiceService().speakStartupGreeting();
     });
+    _shakeSub = DeviceControlService().shakeStream.listen((_) {
+      if (!mounted || _voiceModalOpen) return;
+      _voiceModalOpen = true;
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const VoiceScreen(autoStartListening: true)),
+      ).then((_) => _voiceModalOpen = false);
+    });
+    VoiceService().onWakeWordDetected = () async {
+      final ctx = pentherNavigatorKey.currentContext;
+      if (ctx == null || _voiceModalOpen) return;
+      _voiceModalOpen = true;
+      await SiriLiveOverlay.show(ctx);
+      _voiceModalOpen = false;
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final hadPending = await DynamicIslandBridge().consumePendingWake();
+      if (hadPending && mounted) {
+        VoiceService().onWakeWordDetected?.call();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _shakeSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _checkOverlayPermission() async {
@@ -57,23 +97,159 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _refreshBriefingCounts() async {
+    try {
+      final tasks = await TaskReminderService().getAllTasks();
+      final notes = await NotesService().getAllNotes();
+      if (mounted) {
+        setState(() {
+          _pendingTasksCount = tasks.where((t) => !t.isCompleted).length;
+          _expenseNotesCount = notes.where((n) => n.category == 'Expense').length;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshWeather() async {
+    if (_loadingWeather) return;
+    if (mounted) setState(() => _loadingWeather = true);
+    try {
+      if (DeviceIntelligenceService().currentTelemetry.networkType == 'Offline') {
+        if (mounted) setState(() => _weatherSummary = 'Offline');
+        return;
+      }
+      final loc = await DeviceControlService().getCurrentLocation();
+      if (loc['ok'] == true && loc['lat'] != null && loc['lon'] != null) {
+        final uri = Uri.https('api.open-meteo.com', '/v1/forecast', {
+          'latitude': '${loc['lat']}',
+          'longitude': '${loc['lon']}',
+          'current_weather': 'true',
+        });
+        final resp = await http.get(uri).timeout(const Duration(seconds: 4));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final cw = data['current_weather'] as Map<String, dynamic>?;
+          final temp = cw?['temperature'];
+          final wind = cw?['windspeed'];
+          if (temp != null && mounted) {
+            setState(() => _weatherSummary = '$temp°C • Wind ${wind ?? '--'} km/h');
+            return;
+          }
+        }
+      }
+      if (mounted) setState(() => _weatherSummary = 'GPS / Unavailable');
+    } catch (_) {
+      if (mounted) setState(() => _weatherSummary = 'Unavailable');
+    } finally {
+      if (mounted) setState(() => _loadingWeather = false);
+    }
+  }
+
+  Future<void> _speakDailyBriefing() async {
+    final bat = DeviceIntelligenceService().currentTelemetry.batteryLevel;
+    final tasks = await TaskReminderService().getAllTasks();
+    final pendingCount = tasks.where((t) => !t.isCompleted).length;
+    final notes = await NotesService().getAllNotes();
+    final expCount = notes.where((n) => n.category == 'Expense').length;
+    final briefing = 'નમસ્તે પાર્થ! આજનું બ્રીફિંગ: ફોનની બેટરી $bat% છે, '
+        'હવામાન $_weatherSummary છે, $pendingCount પેન્ડિંગ ટાસ્ક બાકી છે '
+        'અને $expCount ખર્ચની નોટ સેવ છે.';
+    await VoiceService().speak(briefing, lang: AssistantLanguage.gujarati);
+  }
+
+  void _showThemeAndVoiceSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: UgiTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const HudHeader(title: 'HUD THEME & VOICE TUNER', code: 'CUSTOMIZE'),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: UgiTheme.accentPresets.map((preset) {
+                      final color = preset['color'] as Color;
+                      final name = preset['name'] as String;
+                      final selected = UgiTheme.accentNotifier.value == color;
+                      return ChoiceChip(
+                        label: Text(name, style: UgiTheme.monoStyle(size: 10.5, color: selected ? Colors.black : UgiTheme.textPrimary)),
+                        selected: selected,
+                        selectedColor: color,
+                        backgroundColor: UgiTheme.surfaceLight,
+                        onSelected: (_) {
+                          UgiTheme.accentNotifier.value = color;
+                          setSheetState(() {});
+                          setState(() {});
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Voice Speed: ${VoiceService().speechRate.toStringAsFixed(2)}', style: UgiTheme.monoStyle(size: 11, color: UgiTheme.textSecondary)),
+                  Slider(
+                    value: VoiceService().speechRate,
+                    min: 0.3,
+                    max: 0.85,
+                    activeColor: UgiTheme.accentNotifier.value,
+                    onChanged: (v) async {
+                      await VoiceService().setVoiceTuning(rate: v);
+                      setSheetState(() {});
+                    },
+                  ),
+                  Text('Voice Pitch: ${VoiceService().pitch.toStringAsFixed(2)}', style: UgiTheme.monoStyle(size: 11, color: UgiTheme.textSecondary)),
+                  Slider(
+                    value: VoiceService().pitch,
+                    min: 0.7,
+                    max: 1.4,
+                    activeColor: UgiTheme.accentNotifier.value,
+                    onChanged: (v) async {
+                      await VoiceService().setVoiceTuning(pitch: v);
+                      setSheetState(() {});
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _confirmPowerOff() async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Power Off PENTHER?'),
-        content: const Text(
+        backgroundColor: UgiTheme.surface,
+        title: Text('POWER OFF PENTHER?', style: UgiTheme.headingStyle(size: 14, color: UgiTheme.rose)),
+        content: Text(
           'This stops the microphone, background Dynamic Island, and all services to save battery and keep your phone secure.',
+          style: UgiTheme.monoStyle(size: 11.5, color: UgiTheme.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: const Text('CANCEL'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: UgiTheme.rose),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: UgiTheme.rose.withValues(alpha: 0.2),
+              foregroundColor: UgiTheme.rose,
+              side: const BorderSide(color: UgiTheme.rose),
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Power Off'),
+            child: const Text('POWER OFF'),
           ),
         ],
       ),
@@ -83,577 +259,722 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  void _showLanguageSelector() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: UgiTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(8)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const HudHeader(title: 'VOICE & AI LANGUAGE', code: 'LOCALE'),
+              const SizedBox(height: 12),
+              ...AssistantLanguage.values.map((lang) {
+                final isSelected = VoiceService().currentLanguage == lang;
+                return ListTile(
+                  leading: Icon(
+                    Icons.record_voice_over,
+                    color: isSelected ? UgiTheme.cyan : UgiTheme.textMuted,
+                  ),
+                  title: Text(
+                    '${lang.nativeLabel} (${lang.englishLabel})',
+                    style: UgiTheme.monoStyle(
+                      size: 13,
+                      color: isSelected ? UgiTheme.cyan : UgiTheme.textPrimary,
+                      weight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                  trailing: isSelected ? const Icon(Icons.check_circle, color: UgiTheme.cyan) : null,
+                  onTap: () {
+                    VoiceService().setLanguage(lang);
+                    Navigator.pop(ctx);
+                    setState(() {});
+                  },
+                );
+              }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _push(Widget screen) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+  }
+
+  Future<void> _startHoldToTalk() async {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _holdListening = true;
+      _holdTranscript = '';
+    });
+    await VoiceService().startListening(
+      onResult: (text, isFinal) {
+        if (mounted) {
+          setState(() => _holdTranscript = text);
+        }
+      },
+    );
+  }
+
+  Future<void> _endHoldToTalk() async {
+    if (!_holdListening) return;
+    HapticFeedback.lightImpact();
+    await VoiceService().stopListening();
+    final cmd = _holdTranscript.trim();
+    if (mounted) {
+      setState(() {
+        _holdListening = false;
+        _holdTranscript = '';
+      });
+    }
+    if (cmd.isNotEmpty) {
+      await UgiCore().processUserInput(cmd);
+    }
+  }
+
+  String _timeGreeting() {
+    final h = DateTime.now().hour;
+    if (h >= 5 && h < 12) return 'શુભ સવાર // GOOD MORNING';
+    if (h >= 12 && h < 17) return 'શુભ બપોર // GOOD AFTERNOON';
+    if (h >= 17 && h < 21) return 'શુભ સાંજ // GOOD EVENING';
+    return 'શુભ રાત્રિ // GOOD NIGHT';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: UgiTheme.background,
       appBar: JarvisAppBar(
-        onLanguageTap: _showLanguageDialog,
+        onLanguageTap: _showLanguageSelector,
         actions: [
           IconButton(
-            icon: const Icon(Icons.shield_outlined, size: 19, color: UgiTheme.cyan),
+            tooltip: 'Theme & Voice',
+            icon: Icon(Icons.palette_outlined, size: 20, color: UgiTheme.accentNotifier.value),
+            onPressed: _showThemeAndVoiceSheet,
+          ),
+          IconButton(
             tooltip: 'Security',
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: const EdgeInsets.all(4),
-            onPressed: () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const SecurityScreen()));
-            },
+            icon: const Icon(Icons.shield_outlined, size: 20, color: UgiTheme.cyan),
+            onPressed: () => _push(const SecurityScreen()),
           ),
           IconButton(
-            icon: const Icon(Icons.tune_outlined, size: 19, color: UgiTheme.amber),
             tooltip: 'Diagnostics',
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: const EdgeInsets.all(4),
-            onPressed: () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const DeveloperDiagnosticsScreen()));
-            },
+            icon: const Icon(Icons.tune, size: 20, color: UgiTheme.amber),
+            onPressed: () => _push(const DeveloperDiagnosticsScreen()),
           ),
           IconButton(
-            icon: const Icon(Icons.power_settings_new_rounded, size: 20, color: UgiTheme.rose),
             tooltip: 'Power Off PENTHER',
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-            padding: const EdgeInsets.all(4),
+            icon: const Icon(Icons.power_settings_new_rounded, size: 20, color: UgiTheme.rose),
             onPressed: _confirmPowerOff,
           ),
         ],
       ),
-      body: _buildDashboardContent(),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _bottomNavIndex,
-        onTap: (index) {
-          setState(() {
-            _bottomNavIndex = index;
-          });
-          if (index == 1) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const VoiceScreen()));
-          } else if (index == 2) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const VisionScreen()));
-          } else if (index == 3) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryVaultScreen()));
-          } else if (index == 4) {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentCenterScreen()));
-          }
-        },
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), activeIcon: Icon(Icons.dashboard), label: 'DASHBOARD'),
-          BottomNavigationBarItem(icon: Icon(Icons.mic_none), activeIcon: Icon(Icons.mic), label: 'VOICE AI'),
-          BottomNavigationBarItem(icon: Icon(Icons.camera_alt_outlined), activeIcon: Icon(Icons.camera_alt), label: 'VISION'),
-          BottomNavigationBarItem(icon: Icon(Icons.inventory_2_outlined), activeIcon: Icon(Icons.inventory_2), label: 'MEMORY'),
-          BottomNavigationBarItem(icon: Icon(Icons.hub_outlined), activeIcon: Icon(Icons.hub), label: 'AGENTS'),
-        ],
+      body: HudBackground(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 78),
+                child: IndexedStack(
+                  index: _bottomNavIndex,
+                  children: [
+                    _buildHomeHud(),
+                    const AgentCenterScreen(),
+                  ],
+                ),
+              ),
+            ),
+
+            if (_holdListening)
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 96,
+                child: HudPanel(
+                  borderColor: UgiTheme.rose,
+                  hasGlow: true,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.graphic_eq, color: UgiTheme.rose, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _holdTranscript.isEmpty ? 'LISTENING... RELEASE TO SEND' : _holdTranscript,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: UgiTheme.monoStyle(size: 11.5, color: UgiTheme.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Bottom Curved Arc Dock
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _buildCurvedArcDock(),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildDashboardContent() {
+  Widget _buildHomeHud() {
+    final screenW = MediaQuery.of(context).size.width;
+    final dialSize = (screenW - 24).clamp(270.0, 340.0);
+
     return RefreshIndicator(
+      color: UgiTheme.cyan,
+      backgroundColor: UgiTheme.surface,
       onRefresh: () async {
         await DeviceIntelligenceService().refreshTelemetry();
         await ProactiveAssistantService().evaluateContext();
       },
       child: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 18),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!_hasOverlayPerm) ...[
-              GlassCard(
-                borderColor: UgiTheme.cyan.withValues(alpha: 0.45),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              HudPanel(
+                borderColor: UgiTheme.cyan,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Row(
                   children: [
-                    const Icon(Icons.picture_in_picture_alt_rounded, color: UgiTheme.cyan, size: 20),
-                    const SizedBox(width: 10),
-                    const Expanded(
+                    const Icon(Icons.picture_in_picture_alt_rounded, color: UgiTheme.cyan, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
                       child: Text(
-                        'Enable "Appear on top" for iPhone-style Dynamic Island when minimized.',
-                        style: TextStyle(fontSize: 11.5, color: UgiTheme.textPrimary),
+                        'Enable "Appear on top" for Dynamic Island when minimized.',
+                        style: UgiTheme.monoStyle(size: 10.5, color: UgiTheme.textSecondary),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      ),
+                    HudButton(
+                      label: 'ENABLE',
+                      height: 32,
                       onPressed: () async {
                         await DynamicIslandBridge().requestOverlayPermission();
                         await Future.delayed(const Duration(seconds: 1));
                         _checkOverlayPermission();
                       },
-                      child: const Text('Enable', style: TextStyle(fontSize: 12)),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
             ],
-            _buildAvatarStage(),
+
+            // TOP: Wake-Word Toggle + Avatar Mode Toggle + Orbiting Multi-Ring Radial Dial
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                InkWell(
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    final next = !VoiceService().wakeWordEnabled;
+                    await VoiceService().setWakeWordEnabled(next);
+                    if (mounted) setState(() {});
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            next
+                                ? 'Hey PENTHER Wake Mode ON — "Hey PENTHER" બોલો!'
+                                : 'Hey PENTHER Wake Mode OFF',
+                          ),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: UgiTheme.surface,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: VoiceService().wakeWordEnabled ? UgiTheme.emerald : UgiTheme.surfaceBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.hearing_rounded,
+                          size: 13,
+                          color: VoiceService().wakeWordEnabled ? UgiTheme.emerald : UgiTheme.textMuted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          VoiceService().wakeWordEnabled ? 'HEY PENTHER: ON' : 'HEY PENTHER: OFF',
+                          style: UgiTheme.monoStyle(
+                            size: 10,
+                            color: VoiceService().wakeWordEnabled ? UgiTheme.emerald : UgiTheme.textMuted,
+                            weight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                StreamBuilder<AvatarDisplayMode>(
+                  stream: UgiCore().avatarModeStream,
+                  initialData: UgiCore().avatarMode,
+                  builder: (context, snap) {
+                    final isRobot = snap.data == AvatarDisplayMode.digitalHuman3D;
+                    return InkWell(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        UgiCore().setAvatarMode(
+                          isRobot ? AvatarDisplayMode.holographicOrb : AvatarDisplayMode.digitalHuman3D,
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: UgiTheme.surface,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: isRobot ? UgiTheme.cyan : UgiTheme.surfaceBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isRobot ? Icons.smart_toy_outlined : Icons.blur_circular_rounded,
+                              size: 13,
+                              color: UgiTheme.cyan,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              isRobot ? '3D ROBOT' : 'SUN ORB',
+                              style: UgiTheme.monoStyle(size: 10, color: UgiTheme.cyan, weight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Center(
+              child: RadialDial(
+                size: dialSize,
+                isActive: _bottomNavIndex == 0,
+                centerChild: HolographicOrb(
+                  size: dialSize * 0.42,
+                  onTap: () => _push(const VoiceScreen()),
+                ),
+                segments: [
+                  RadialSegment(
+                    label: 'AGENTS',
+                    icon: Icons.hub_outlined,
+                    color: UgiTheme.purple,
+                    onTap: () => setState(() => _bottomNavIndex = 1),
+                  ),
+                  RadialSegment(
+                    label: 'VISION',
+                    icon: Icons.camera_alt_outlined,
+                    color: UgiTheme.cyan,
+                    onTap: () => _push(const VisionScreen()),
+                  ),
+                  RadialSegment(
+                    label: 'VOICE',
+                    icon: Icons.mic_none_rounded,
+                    color: UgiTheme.emerald,
+                    onTap: () => _push(const VoiceScreen()),
+                  ),
+                  RadialSegment(
+                    label: 'PLANNER',
+                    icon: Icons.alt_route_rounded,
+                    color: UgiTheme.amber,
+                    onTap: () => _push(const SmartPlannerScreen()),
+                  ),
+                  RadialSegment(
+                    label: 'NOTES',
+                    icon: Icons.note_alt_outlined,
+                    color: UgiTheme.cyan,
+                    onTap: () => _push(const SmartNotesScreen()),
+                  ),
+                  RadialSegment(
+                    label: 'AUTO',
+                    icon: Icons.bolt_rounded,
+                    color: UgiTheme.rose,
+                    onTap: () => _push(const AutomationScreen()),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // JARVIS DAILY BRIEFING CARD
+            ValueListenableBuilder<Color>(
+              valueListenable: UgiTheme.accentNotifier,
+              builder: (context, accent, _) {
+                return HudPanel(
+                  borderColor: accent,
+                  hasGlow: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Expanded(child: HudHeader(title: 'JARVIS DAILY BRIEFING', code: 'LIVE')),
+                          IconButton(
+                            tooltip: 'Refresh Weather',
+                            icon: Icon(Icons.refresh_rounded, size: 17, color: accent),
+                            onPressed: _refreshWeather,
+                          ),
+                          HudButton(
+                            label: 'READ',
+                            height: 28,
+                            onPressed: _speakDailyBriefing,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Weather: $_weatherSummary',
+                        style: UgiTheme.monoStyle(size: 11.5, color: UgiTheme.textPrimary),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Tasks: $_pendingTasksCount pending  •  Expenses: $_expenseNotesCount notes',
+                        style: UgiTheme.monoStyle(size: 10.5, color: UgiTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+
+            const SizedBox(height: 10),
+
+            // MIDDLE: Time-of-day Greeting + Real Telemetry Readouts (No Fake Numbers)
+            HudPanel(
+              borderColor: UgiTheme.cyan,
+              hasGlow: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  HudHeader(
+                    title: _timeGreeting(),
+                    code: 'LIVE TELEMETRY',
+                  ),
+                  const SizedBox(height: 10),
+                  StreamBuilder<DeviceTelemetry>(
+                    stream: DeviceIntelligenceService().telemetryStream,
+                    initialData: DeviceIntelligenceService().currentTelemetry,
+                    builder: (context, devSnap) {
+                      final t = devSnap.data ?? DeviceTelemetry();
+                      return StreamBuilder<DesktopConnectionStatus>(
+                        stream: PcConnectionService().statusStream,
+                        initialData: PcConnectionService().status,
+                        builder: (context, pcConnSnap) {
+                          final pcOnline = pcConnSnap.data == DesktopConnectionStatus.authenticated;
+                          return StreamBuilder<DesktopSystemStatus>(
+                            stream: PcConnectionService().pcStatusStream,
+                            initialData: PcConnectionService().pcStatus,
+                            builder: (context, pcSnap) {
+                              final pc = pcSnap.data;
+                              final ramLabel = (pcOnline && pc != null) ? '${pc.ramUsage.toStringAsFixed(0)}%' : 'N/A';
+                              final cpuLabel = (pcOnline && pc != null) ? '${pc.cpuUsage.toStringAsFixed(0)}%' : 'N/A';
+
+                              return Row(
+                                children: [
+                                  Expanded(
+                                    child: _telemetryCell(
+                                      'BATTERY',
+                                      '${t.batteryLevel}%',
+                                      t.isCharging ? 'CHARGING' : 'DISCHARGING',
+                                      t.batteryLevel > 20 ? UgiTheme.emerald : UgiTheme.rose,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: _telemetryCell(
+                                      'NETWORK',
+                                      t.networkType.split(' ').first.toUpperCase(),
+                                      t.wifiName,
+                                      UgiTheme.cyan,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: _telemetryCell(
+                                      'RAM',
+                                      ramLabel,
+                                      pcOnline ? 'PC LINK' : 'NO LINK',
+                                      pcOnline ? UgiTheme.purple : UgiTheme.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: _telemetryCell(
+                                      'CPU',
+                                      cpuLabel,
+                                      pcOnline ? 'PC LINK' : 'NO LINK',
+                                      pcOnline ? UgiTheme.amber : UgiTheme.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+
             const SizedBox(height: 12),
-            _buildProactiveCards(),
+
+            // BELOW: Compact Module Shortcuts Grid
+            const HudHeader(title: 'SYSTEM MODULES', code: '8 UNITS'),
             const SizedBox(height: 8),
-            _buildQuickActions(),
-            const SizedBox(height: 12),
-            _buildTelemetryGrid(),
-            const SizedBox(height: 16),
-            _buildLiveTaskAndMemoryCards(),
-            const SizedBox(height: 24),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 4,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 1.05,
+              children: [
+                _moduleTile('VISION', Icons.camera_alt_outlined, UgiTheme.cyan, () => _push(const VisionScreen())),
+                _moduleTile('PLANNER', Icons.alt_route_rounded, UgiTheme.amber, () => _push(const SmartPlannerScreen())),
+                _moduleTile('NOTES', Icons.note_alt_outlined, UgiTheme.cyan, () => _push(const SmartNotesScreen())),
+                _moduleTile('TASKS', Icons.task_alt_rounded, UgiTheme.emerald, () => _push(const TasksRemindersScreen())),
+                _moduleTile('AUTO', Icons.bolt_rounded, UgiTheme.rose, () => _push(const AutomationScreen())),
+                _moduleTile('KNOW', Icons.hub_outlined, UgiTheme.purple, () => _push(const KnowledgeHubScreen())),
+                _moduleTile('PC SYNC', Icons.laptop_mac_rounded, UgiTheme.cyan, () => _push(const PcControlScreen())),
+                _moduleTile('SECURITY', Icons.shield_outlined, UgiTheme.rose, () => _push(const SecurityScreen())),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildAvatarStage() {
-    return GlassCard(
-      padding: const EdgeInsets.all(16),
-      borderColor: UgiTheme.cyan.withValues(alpha: 0.3),
-      hasGlow: true,
+  Widget _telemetryCell(String label, String value, String sub, Color accent) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+      decoration: BoxDecoration(
+        color: UgiTheme.surfaceLight.withValues(alpha: 0.7),
+        border: Border.all(color: accent.withValues(alpha: 0.3), width: 0.8),
+        borderRadius: BorderRadius.circular(3),
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.bubble_chart, size: 16, color: UgiTheme.cyan),
-                  const SizedBox(width: 6),
-                  Text(
-                    'AI CORE INTERFACE',
-                    style: GoogleFonts.orbitron(fontSize: 11, fontWeight: FontWeight.bold, color: UgiTheme.cyan),
-                  ),
-                ],
-              ),
-              StreamBuilder<AvatarDisplayMode>(
-                stream: UgiCore().avatarModeStream,
-                initialData: UgiCore().avatarMode,
-                builder: (context, snap) {
-                  final mode = snap.data ?? AvatarDisplayMode.holographicOrb;
-                  return InkWell(
-                    onTap: () {
-                      final nextMode = mode == AvatarDisplayMode.holographicOrb
-                          ? AvatarDisplayMode.digitalHuman3D
-                          : AvatarDisplayMode.holographicOrb;
-                      UgiCore().setAvatarMode(nextMode);
-                    },
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: UgiTheme.surfaceLight,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: UgiTheme.surfaceBorder),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            mode == AvatarDisplayMode.holographicOrb ? Icons.person_outline : Icons.adjust,
-                            size: 13,
-                            color: UgiTheme.amber,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            mode == AvatarDisplayMode.holographicOrb ? '3D AVATAR' : 'ORB MODE',
-                            style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: UgiTheme.amber),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
+          Text(label, style: UgiTheme.monoStyle(size: 8.5, color: UgiTheme.textMuted)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: UgiTheme.monoStyle(size: 13, weight: FontWeight.w700, color: accent),
           ),
-          const SizedBox(height: 12),
-          StreamBuilder<AvatarDisplayMode>(
-            stream: UgiCore().avatarModeStream,
-            initialData: UgiCore().avatarMode,
-            builder: (context, snap) {
-              final mode = snap.data ?? AvatarDisplayMode.holographicOrb;
-              return Center(
-                child: mode == AvatarDisplayMode.holographicOrb
-                    ? HolographicOrb(
-                        size: 160,
-                        onTap: () {
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => const VoiceScreen()));
-                        },
-                      )
-                    : DigitalHumanAvatar(
-                        height: 180,
-                        onTap: () {
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => const VoiceScreen()));
-                        },
-                      ),
-              );
-            },
-          ),
-          const SizedBox(height: 8),
-          StreamBuilder<VoiceState>(
-            stream: VoiceService().stateStream,
-            initialData: VoiceService().state,
-            builder: (context, snap) {
-              final state = snap.data ?? VoiceState.idle;
-              String stateLabel = 'IDLE // STANDBY READY';
-              Color stateColor = UgiTheme.textMuted;
-
-              if (state == VoiceState.listening) {
-                stateLabel = 'LISTENING // AUDIO RECEPTIVE';
-                stateColor = UgiTheme.emerald;
-              } else if (state == VoiceState.thinking) {
-                stateLabel = 'THINKING // 8-AGENT MULTI-CORE ACTIVE';
-                stateColor = UgiTheme.amber;
-              } else if (state == VoiceState.speaking) {
-                stateLabel = 'SPEAKING // SYNTHESIZING NEURAL AUDIO';
-                stateColor = UgiTheme.cyan;
-              }
-
-              return Text(
-                stateLabel,
-                style: GoogleFonts.orbitron(fontSize: 10, fontWeight: FontWeight.bold, color: stateColor, letterSpacing: 1.2),
-              );
-            },
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: UgiTheme.monoStyle(size: 8, color: UgiTheme.textMuted),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildProactiveCards() {
-    return StreamBuilder<List<ProactiveSuggestion>>(
-      stream: ProactiveAssistantService().suggestionsStream,
-      initialData: ProactiveAssistantService().currentSuggestions,
-      builder: (context, snap) {
-        final suggestions = snap.data ?? [];
-        if (suggestions.isEmpty) return const SizedBox.shrink();
-
-        final item = suggestions.first;
-        return GlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          borderColor: UgiTheme.amber.withValues(alpha: 0.4),
-          backgroundColor: UgiTheme.amber.withValues(alpha: 0.08),
-          child: Row(
-            children: [
-              const Icon(Icons.auto_awesome, color: UgiTheme.amber, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.title,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: UgiTheme.amber),
-                    ),
-                    Text(
-                      item.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: UgiTheme.textPrimary),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: UgiTheme.amber,
-                  side: const BorderSide(color: UgiTheme.amber, width: 1),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                onPressed: () {
-                  if (item.iconType == 'task') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const TasksRemindersScreen()));
-                  } else if (item.iconType == 'pc') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => const PcControlScreen()));
-                  }
-                },
-                child: Text(item.actionLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-              ),
-            ],
+  Widget _moduleTile(String label, IconData icon, Color accent, VoidCallback onTap) {
+    return HudPanel(
+      padding: const EdgeInsets.all(6),
+      borderColor: accent,
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 20, color: accent),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: UgiTheme.monoStyle(size: 9.5, weight: FontWeight.w700, color: UgiTheme.textPrimary),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
-  Widget _buildQuickActions() {
-    final actions = [
-      QuickActionItem(
-        label: 'Talk AI',
-        icon: Icons.mic,
-        color: UgiTheme.cyan,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VoiceScreen())),
-      ),
-      QuickActionItem(
-        label: 'Vision',
-        icon: Icons.camera_alt,
-        color: UgiTheme.emerald,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VisionScreen())),
-      ),
-      QuickActionItem(
-        label: 'Planner',
-        icon: Icons.alt_route,
-        color: UgiTheme.amber,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SmartPlannerScreen())),
-      ),
-      QuickActionItem(
-        label: 'PC Sync',
-        icon: Icons.laptop,
-        color: UgiTheme.purple,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PcControlScreen())),
-      ),
-      QuickActionItem(
-        label: 'Tasks',
-        icon: Icons.check_circle_outline,
-        color: UgiTheme.emerald,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TasksRemindersScreen())),
-      ),
-      QuickActionItem(
-        label: 'Notes',
-        icon: Icons.note_alt_outlined,
-        color: UgiTheme.cyan,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SmartNotesScreen())),
-      ),
-      QuickActionItem(
-        label: 'Knowledge',
-        icon: Icons.menu_book,
-        color: UgiTheme.amber,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const KnowledgeHubScreen())),
-      ),
-      QuickActionItem(
-        label: 'Routines',
-        icon: Icons.schedule,
-        color: UgiTheme.purple,
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AutomationScreen())),
-      ),
-    ];
-
-    return QuickActionBar(items: actions);
-  }
-
-  Widget _buildTelemetryGrid() {
-    return Row(
-      children: [
-        Expanded(
-          child: StreamBuilder<DeviceTelemetry>(
-            stream: DeviceIntelligenceService().telemetryStream,
-            initialData: DeviceIntelligenceService().currentTelemetry,
-            builder: (context, snap) {
-              final t = snap.data ?? DeviceTelemetry();
-              return GlassCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Icon(t.isCharging ? Icons.bolt : Icons.battery_charging_full, size: 16, color: UgiTheme.emerald),
-                        Text('${t.batteryLevel}%', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Text('BATTERY', style: TextStyle(fontSize: 9, color: UgiTheme.textMuted, fontWeight: FontWeight.bold)),
-                    Text(t.isCharging ? 'Charging' : 'Optimal', style: const TextStyle(fontSize: 10, color: UgiTheme.textSecondary)),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: StreamBuilder<DeviceTelemetry>(
-            stream: DeviceIntelligenceService().telemetryStream,
-            initialData: DeviceIntelligenceService().currentTelemetry,
-            builder: (context, snap) {
-              final t = snap.data ?? DeviceTelemetry();
-              return GlassCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Icon(Icons.wifi, size: 16, color: UgiTheme.cyan),
-                        Text(t.networkType.split(' ').first, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Text('NETWORK', style: TextStyle(fontSize: 9, color: UgiTheme.textMuted, fontWeight: FontWeight.bold)),
-                    Text(t.wifiName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: UgiTheme.textSecondary)),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: StreamBuilder<DesktopConnectionStatus>(
-            stream: PcConnectionService().statusStream,
-            initialData: PcConnectionService().status,
-            builder: (context, snap) {
-              final s = snap.data ?? DesktopConnectionStatus.disconnected;
-              final isOnline = s == DesktopConnectionStatus.authenticated;
-              return GlassCard(
-                padding: const EdgeInsets.all(12),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PcControlScreen())),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Icon(Icons.desktop_windows, size: 16, color: isOnline ? UgiTheme.emerald : UgiTheme.rose),
-                        Text(isOnline ? 'ON' : 'OFF', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isOnline ? UgiTheme.emerald : UgiTheme.rose)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Text('PC LINK', style: TextStyle(fontSize: 9, color: UgiTheme.textMuted, fontWeight: FontWeight.bold)),
-                    Text(isOnline ? 'Active Bridge' : 'Pair Desktop', style: const TextStyle(fontSize: 10, color: UgiTheme.textSecondary)),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLiveTaskAndMemoryCards() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'ACTIVE MISSIONS & MEMORY STREAM',
-              style: GoogleFonts.orbitron(fontSize: 11, fontWeight: FontWeight.bold, color: UgiTheme.textSecondary),
+  Widget _buildCurvedArcDock() {
+    return SizedBox(
+      height: 78,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          const Positioned.fill(
+            child: RepaintBoundary(
+              child: CustomPaint(painter: _ArcDockPainter()),
             ),
-            InkWell(
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryVaultScreen())),
-              child: const Text('View All', style: TextStyle(fontSize: 11, color: UgiTheme.cyan)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _dockAction(
+                  icon: Icons.home_outlined,
+                  label: 'HUD',
+                  active: _bottomNavIndex == 0,
+                  onTap: () => setState(() => _bottomNavIndex = 0),
+                ),
+                _dockAction(
+                  icon: Icons.hub_outlined,
+                  label: 'AGENTS',
+                  active: _bottomNavIndex == 1,
+                  onTap: () => setState(() => _bottomNavIndex = 1),
+                ),
+                // Center Hold-to-Talk Mic
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    _push(const VoiceScreen());
+                  },
+                  onLongPressStart: (_) => _startHoldToTalk(),
+                  onLongPressEnd: (_) => _endHoldToTalk(),
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _holdListening
+                          ? UgiTheme.rose.withValues(alpha: 0.25)
+                          : UgiTheme.cyan.withValues(alpha: 0.16),
+                      border: Border.all(
+                        color: _holdListening ? UgiTheme.rose : UgiTheme.cyan,
+                        width: 1.8,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (_holdListening ? UgiTheme.rose : UgiTheme.cyan).withValues(alpha: 0.35),
+                          blurRadius: 16,
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      _holdListening ? Icons.graphic_eq : Icons.mic_rounded,
+                      color: _holdListening ? UgiTheme.rose : UgiTheme.cyan,
+                      size: 26,
+                    ),
+                  ),
+                ),
+                // Vault beside Hold-to-Talk
+                _dockAction(
+                  icon: Icons.lock_outline_rounded,
+                  label: 'VAULT',
+                  active: false,
+                  accent: UgiTheme.rose,
+                  onTap: () => _push(const VaultLockScreen()),
+                ),
+                _dockAction(
+                  icon: Icons.laptop_mac_rounded,
+                  label: 'PC',
+                  active: false,
+                  onTap: () => _push(const PcControlScreen()),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dockAction({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+    Color accent = UgiTheme.cyan,
+  }) {
+    final c = active ? accent : UgiTheme.textMuted;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: SizedBox(
+        width: 54,
+        height: 46,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 20, color: c),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: UgiTheme.monoStyle(size: 8.5, weight: FontWeight.w700, color: c),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        GlassCard(
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TasksRemindersScreen())),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.check_circle_outline, size: 16, color: UgiTheme.emerald),
-                  const SizedBox(width: 8),
-                  Text('Priority Tasks', style: GoogleFonts.orbitron(fontSize: 12, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              StreamBuilder(
-                stream: TaskReminderService().tasksStream,
-                builder: (context, snap) {
-                  return FutureBuilder(
-                    future: TaskReminderService().getAllTasks(isCompleted: false),
-                    builder: (context, taskSnap) {
-                      final tasks = taskSnap.data ?? [];
-                      if (tasks.isEmpty) {
-                        return const Text('All tasks completed! Say "Remind me..." to add one.', style: TextStyle(fontSize: 11, color: UgiTheme.textMuted));
-                      }
-                      return Column(
-                        children: tasks.take(2).map((t) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: t.priority == TaskPriority.urgent ? UgiTheme.rose : UgiTheme.amber,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-                                ),
-                                Text(t.priority.label, style: const TextStyle(fontSize: 9, color: UgiTheme.textMuted)),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    },
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        GlassCard(
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MemoryVaultScreen())),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.lock_outline, size: 16, color: UgiTheme.amber),
-                  const SizedBox(width: 8),
-                  Text('Encrypted Memory Vault', style: GoogleFonts.orbitron(fontSize: 12, fontWeight: FontWeight.bold)),
-                ],
-              ),
-              const SizedBox(height: 6),
-              FutureBuilder(
-                future: MemoryVaultService().getAllMemories(),
-                builder: (context, snap) {
-                  final mems = snap.data ?? [];
-                  if (mems.isEmpty) return const Text('No facts recorded yet.', style: TextStyle(fontSize: 11, color: UgiTheme.textMuted));
-                  final first = mems.first;
-                  return Text(
-                    '${first.title}: ${first.content}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: UgiTheme.textSecondary),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ],
+      ),
+    );
+  }
+}
+
+class _ArcDockPainter extends CustomPainter {
+  const _ArcDockPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 26)
+      ..quadraticBezierTo(size.width * 0.5, -14, size.width, 26)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    canvas.drawPath(
+      path,
+      Paint()..color = UgiTheme.surface.withValues(alpha: 0.96),
+    );
+
+    final line = Path()
+      ..moveTo(0, 26)
+      ..quadraticBezierTo(size.width * 0.5, -14, size.width, 26);
+
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = UgiTheme.cyan.withValues(alpha: 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
     );
   }
 
-  void _showLanguageDialog() {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: UgiTheme.surface,
-          title: Text('Select Assistant Language', style: GoogleFonts.orbitron(fontSize: 14, color: UgiTheme.cyan)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: AssistantLanguage.values.map((lang) {
-              final isSelected = VoiceService().currentLanguage == lang;
-              return ListTile(
-                title: Text('${lang.nativeLabel} (${lang.englishLabel})', style: TextStyle(color: isSelected ? UgiTheme.cyan : UgiTheme.textPrimary)),
-                trailing: isSelected ? const Icon(Icons.check, color: UgiTheme.cyan) : null,
-                onTap: () {
-                  VoiceService().setLanguage(lang);
-                  UgiCore().processUserInput('Language switched to ${lang.englishLabel}');
-                  Navigator.pop(context);
-                  setState(() {});
-                },
-              );
-            }).toList(),
-          ),
-        );
-      },
-    );
-  }
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

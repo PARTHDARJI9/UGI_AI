@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../core/constants/ugi_constants.dart';
+import 'dynamic_island_service.dart';
 
 class VoiceService {
   static final VoiceService _instance = VoiceService._internal();
@@ -20,6 +24,16 @@ class VoiceService {
   double _soundLevel = 0.0;
   double get soundLevel => _soundLevel;
 
+  double _speechRate = 0.48;
+  double get speechRate => _speechRate;
+  double _pitch = 1.02;
+  double get pitch => _pitch;
+
+  double _lastConfidence = 1.0;
+  double get lastConfidence => _lastConfidence;
+
+  bool get isSpeechAvailable => _isSpeechInitialized;
+
   final _stateStreamController = StreamController<VoiceState>.broadcast();
   Stream<VoiceState> get stateStream => _stateStreamController.stream;
 
@@ -30,25 +44,56 @@ class VoiceService {
   Stream<String> get transcriptStream => _transcriptStreamController.stream;
 
   bool _isSpeechInitialized = false;
+  List<stt.LocaleName> _availableLocales = [];
+
+  final _storage = const FlutterSecureStorage();
+  bool _wakeWordEnabled = false;
+  bool get wakeWordEnabled => _wakeWordEnabled;
+  bool _isWakeListening = false;
+  VoidCallback? onWakeWordDetected;
 
   Future<void> initialize() async {
     try {
+      final savedWake = await _storage.read(key: 'penther_wake_word');
+      _wakeWordEnabled = savedWake == 'true';
+    } catch (_) {}
+    try {
       _isSpeechInitialized = await _speech.initialize(
         onError: (val) {
+          _isWakeListening = false;
           _updateState(VoiceState.idle);
+          if (_wakeWordEnabled && !_manualListeningActive) {
+            Future.delayed(const Duration(milliseconds: 900), () {
+              if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
+                _startWakeCycle();
+              }
+            });
+          }
         },
         onStatus: (status) {
           if (status == 'done' || status == 'notListening') {
+            _isWakeListening = false;
             if (_state == VoiceState.listening) {
               _updateState(VoiceState.idle);
+            }
+            if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
+              Future.delayed(const Duration(milliseconds: 600), () {
+                if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
+                  _startWakeCycle();
+                }
+              });
             }
           }
         },
       );
+      if (_isSpeechInitialized) {
+        _availableLocales = await _speech.locales();
+      }
 
-      await _tts.setPitch(1.0);
-      await _tts.setSpeechRate(0.5);
+      await _tts.setPitch(1.02);
+      await _tts.setSpeechRate(0.48);
       await _tts.setVolume(1.0);
+      await _tts.awaitSpeakCompletion(true);
       await _applyTtsLanguage(_currentLanguage);
 
       _tts.setStartHandler(() {
@@ -62,7 +107,27 @@ class VoiceService {
       _tts.setErrorHandler((msg) {
         _updateState(VoiceState.idle);
       });
+
+      if (_wakeWordEnabled) {
+        Future.delayed(const Duration(seconds: 2), () {
+          if (_wakeWordEnabled && _state == VoiceState.idle) {
+            DynamicIslandBridge().prepareBackgroundWake();
+            _startWakeCycle();
+          }
+        });
+      }
     } catch (_) {}
+  }
+
+  Future<void> setVoiceTuning({double? rate, double? pitch}) async {
+    if (rate != null) {
+      _speechRate = rate.clamp(0.25, 0.9);
+      await _tts.setSpeechRate(_speechRate);
+    }
+    if (pitch != null) {
+      _pitch = pitch.clamp(0.6, 1.5);
+      await _tts.setPitch(_pitch);
+    }
   }
 
   void setLanguage(AssistantLanguage lang) {
@@ -81,27 +146,179 @@ class VoiceService {
     _stateStreamController.add(newState);
   }
 
+  bool _manualListeningActive = false;
+
+  bool isWakeWord(String text) {
+    final lower = text.toLowerCase().trim();
+    return lower.contains('hey penther') ||
+        lower.contains('hey panther') ||
+        lower.contains('hey pentar') ||
+        lower.contains('hey penter') ||
+        lower.contains('hey painter') ||
+        lower.contains('hey banther') ||
+        lower.contains('a panther') ||
+        lower.contains('ok penther') ||
+        lower.contains('ok panther') ||
+        lower == 'penther' ||
+        lower == 'panther' ||
+        lower.contains('હે પેન્થર') ||
+        lower.contains('હેય પેન્થર') ||
+        lower.contains('હે પેંથર') ||
+        lower.contains('પેન્થર');
+  }
+
+  Future<void> setWakeWordEnabled(bool enabled) async {
+    if (enabled) {
+      final micStatus = await Permission.microphone.request();
+      if (!micStatus.isGranted) {
+        _wakeWordEnabled = false;
+        return;
+      }
+      _isSpeechInitialized = false; // Re-init speech after mic permission
+    }
+    _wakeWordEnabled = enabled;
+    try {
+      await _storage.write(key: 'penther_wake_word', value: enabled.toString());
+    } catch (_) {}
+    if (enabled) {
+      await DynamicIslandBridge().prepareBackgroundWake();
+      await _startWakeCycle();
+    } else {
+      await stopWakeWordListening();
+    }
+  }
+
+  Future<void> stopWakeWordListening() async {
+    _isWakeListening = false;
+    try {
+      if (_speech.isListening) await _speech.stop();
+    } catch (_) {}
+    _updateState(VoiceState.idle);
+  }
+
+  Future<void> _startWakeCycle() async {
+    if (!_wakeWordEnabled || _isWakeListening || _state == VoiceState.speaking) return;
+    if (!_isSpeechInitialized) {
+      await initialize();
+    }
+    if (!_isSpeechInitialized || !_wakeWordEnabled) return;
+
+    _isWakeListening = true;
+    try {
+      if (_speech.isListening) await _speech.stop();
+      await _speech.listen(
+        localeId: 'en_IN',
+        listenFor: const Duration(seconds: 20),
+        pauseFor: const Duration(seconds: 3),
+        onResult: (result) async {
+          if (!_wakeWordEnabled || !_isWakeListening) return;
+          if (isWakeWord(result.recognizedWords)) {
+            _isWakeListening = false;
+            try {
+              await _speech.stop();
+            } catch (_) {}
+            HapticFeedback.heavyImpact();
+            onWakeWordDetected?.call();
+          } else if (result.finalResult && _wakeWordEnabled) {
+            _isWakeListening = false;
+            Future.delayed(const Duration(milliseconds: 500), () {
+              if (_wakeWordEnabled && _state == VoiceState.idle) {
+                _startWakeCycle();
+              }
+            });
+          }
+        },
+        listenOptions: stt.SpeechListenOptions(
+          listenMode: stt.ListenMode.confirmation,
+          partialResults: true,
+          cancelOnError: false,
+        ),
+      );
+    } catch (_) {
+      _isWakeListening = false;
+      if (_wakeWordEnabled) {
+        Future.delayed(const Duration(seconds: 2), () {
+          if (_wakeWordEnabled && _state == VoiceState.idle) {
+            DynamicIslandBridge().prepareBackgroundWake();
+            _startWakeCycle();
+          }
+        });
+      }
+    }
+  }
+
   Future<void> startListening({
     required Function(String text, bool isFinal) onResult,
+    Function(String errorMessage)? onError,
   }) async {
+    _isWakeListening = false;
+    _manualListeningActive = true;
+    await stopSpeaking();
+
     if (!_isSpeechInitialized) {
       await initialize();
     }
 
+    if (!_isSpeechInitialized) {
+      _updateState(VoiceState.idle);
+      onError?.call(
+        _currentLanguage == AssistantLanguage.gujarati
+            ? 'માઇક્રોફોન અથવા સ્પીચ રેકગ્નિશન ઉપલબ્ધ નથી. કૃપા કરીને Mic પરમિશન આપો.'
+            : 'Microphone or speech recognition is unavailable. Please grant Mic permission.',
+      );
+      return;
+    }
+
+    if (_speech.isListening) {
+      await _speech.stop();
+    }
+
     _updateState(VoiceState.listening);
+
+    // Pick best supported locale so STT never fails silently on unsupported locale
+    String chosenLocale = _currentLanguage.code;
+    if (_availableLocales.isNotEmpty) {
+      final hasExact = _availableLocales.any(
+        (l) => l.localeId.toLowerCase() == chosenLocale.toLowerCase(),
+      );
+      if (!hasExact) {
+        final langPrefix = chosenLocale.split(RegExp(r'[-_]')).first.toLowerCase();
+        final prefixMatch = _availableLocales.where(
+          (l) => l.localeId.toLowerCase().startsWith(langPrefix),
+        );
+        if (prefixMatch.isNotEmpty) {
+          chosenLocale = prefixMatch.first.localeId;
+        } else {
+          final enIn = _availableLocales.where(
+            (l) => l.localeId.toLowerCase().startsWith('en'),
+          );
+          if (enIn.isNotEmpty) {
+            chosenLocale = enIn.first.localeId;
+          }
+        }
+      }
+    }
 
     try {
       await _speech.listen(
-        localeId: _currentLanguage.code,
+        localeId: chosenLocale,
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 4),
         onResult: (result) {
           _soundLevel = (_speech.lastSoundLevel * 2).clamp(0.0, 1.0);
           _soundLevelStreamController.add(_soundLevel);
-          _transcriptStreamController.add(result.recognizedWords);
+          if (result.hasConfidenceRating && result.confidence > 0) {
+            _lastConfidence = result.confidence;
+          }
+          final normalized = normalizeTranscript(result.recognizedWords);
+          _transcriptStreamController.add(normalized);
 
-          onResult(result.recognizedWords, result.finalResult);
+          onResult(normalized, result.finalResult);
         },
         listenOptions: stt.SpeechListenOptions(
-          listenMode: stt.ListenMode.confirmation,
+          listenMode: stt.ListenMode.dictation,
+          partialResults: true,
+          cancelOnError: false,
         ),
         onSoundLevelChange: (level) {
           _soundLevel = (level / 10).clamp(0.0, 1.0);
@@ -109,15 +326,42 @@ class VoiceService {
         },
       );
     } catch (_) {
-      _updateState(VoiceState.idle);
+      // Fallback to en_IN if device does not support selected locale
+      try {
+        await _speech.listen(
+          localeId: 'en_IN',
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
+          onResult: (result) {
+            final normalized = normalizeTranscript(result.recognizedWords);
+            _transcriptStreamController.add(normalized);
+            onResult(normalized, result.finalResult);
+          },
+        );
+      } catch (e) {
+        _updateState(VoiceState.idle);
+        onError?.call('Voice recognition error: $e');
+      }
     }
   }
 
   Future<void> stopListening() async {
+    _manualListeningActive = false;
     try {
       await _speech.stop();
     } catch (_) {}
     _updateState(VoiceState.idle);
+  }
+
+  void resumeWakeWordIfEnabled() {
+    _manualListeningActive = false;
+    if (_wakeWordEnabled && _state == VoiceState.idle) {
+      Future.delayed(const Duration(milliseconds: 700), () {
+        if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
+          _startWakeCycle();
+        }
+      });
+    }
   }
 
   Future<void> speak(String text, {AssistantLanguage? lang}) async {
@@ -157,16 +401,41 @@ class VoiceService {
     final hour = DateTime.now().hour;
     final String greeting;
     if (hour >= 5 && hour < 12) {
-      greeting = 'શુભ સવાર! હું પેન્થર છું. બોલો બોસ, આજે શું મદદ કરું?';
+      greeting = 'શુભ સવાર!';
     } else if (hour >= 12 && hour < 17) {
-      greeting = 'શુભ બપોર! હું પેન્થર છું. બોલો બોસ, શું કામ છે?';
+      greeting = 'શુભ બપોર!';
     } else if (hour >= 17 && hour < 21) {
-      greeting = 'શુભ સાંજ! હું પેન્થર છું. બોલો બોસ, આજે શું કરવું છે?';
+      greeting = 'શુભ સાંજ!';
     } else {
-      greeting = 'શુભ રાત્રિ! હું પેન્થર છું. બોલો બોસ, શું મદદ કરું?';
+      greeting = 'શુભ રાત્રિ!';
     }
     setLanguage(AssistantLanguage.gujarati);
     await speak(greeting, lang: AssistantLanguage.gujarati);
+  }
+
+  /// Fixes common speech-to-text misrecognitions across Gujarati, Hindi, and English.
+  String normalizeTranscript(String raw) {
+    var out = raw.trim();
+    if (out.isEmpty) return out;
+    const fixes = {
+      'watsapp': 'WhatsApp',
+      'whatapp': 'WhatsApp',
+      'votsapp': 'WhatsApp',
+      'whats up': 'WhatsApp',
+      "what's app": 'WhatsApp',
+      'youtub': 'YouTube',
+      'utube': 'YouTube',
+      'gogle': 'Google',
+      'crome': 'Chrome',
+      'instgram': 'Instagram',
+      'blutooth': 'Bluetooth',
+      'blututh': 'Bluetooth',
+      'flaslight': 'flashlight',
+    };
+    fixes.forEach((wrong, right) {
+      out = out.replaceAll(RegExp('\\b$wrong\\b', caseSensitive: false), right);
+    });
+    return out;
   }
 
   AssistantLanguage detectLanguage(String text) {
@@ -182,9 +451,12 @@ class VoiceService {
 
     final lower = ' ${text.toLowerCase()} ';
     const romanGujarati = [
-      ' kem ', ' cho ', ' chho ', ' su ', ' shu ', ' ketla ', ' vagya ',
-      ' kholo ', ' bandh ', ' maru ', ' tamaro ', ' aapo ', ' karo ',
-      ' samjavo ', ' gujarati ', ' tame ', ' hu ', ' nathi ', ' che ',
+      ' kem ', ' cho ', ' chho ', ' su ', ' shu ', ' ketla ', ' vagya ', ' vagye ',
+      ' kholo ', ' khol ', ' bandh ', ' maru ', ' mara ', ' mari ', ' tamaro ',
+      ' aapo ', ' karo ', ' kar ', ' samjavo ', ' gujarati ', ' tame ', ' hu ',
+      ' nathi ', ' che ', ' chhe ', ' ane ', ' mokal ', ' mokalvo ', ' vaar ',
+      ' thodi ', ' avu ', ' mane ', ' rasto ', ' batav ', ' sodh ', ' shodh ',
+      ' kale ', ' aaje ', ' savare ', ' vagar ', ' vagad ', ' hisab ',
     ];
     for (final w in romanGujarati) {
       if (lower.contains(w)) return AssistantLanguage.gujarati;
@@ -193,6 +465,7 @@ class VoiceService {
     const romanHindi = [
       ' kya ', ' kaise ', ' hai ', ' batao ', ' mera ', ' tumhara ',
       ' hindi ', ' kitne ', ' baje ', ' theek ', ' achha ', ' kardo ',
+      ' bhejo ', ' kholo ', ' chalao ', ' bajao ', ' khojo ', ' mujhe ',
     ];
     for (final w in romanHindi) {
       if (lower.contains(w)) return AssistantLanguage.hindi;

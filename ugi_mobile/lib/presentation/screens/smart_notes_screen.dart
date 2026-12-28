@@ -5,6 +5,7 @@ import '../../core/models/note_item.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/notes_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class SmartNotesScreen extends StatefulWidget {
   const SmartNotesScreen({super.key});
@@ -47,7 +48,8 @@ class _SmartNotesScreenState extends State<SmartNotesScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: HudBackground(
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
@@ -186,6 +188,7 @@ class _SmartNotesScreenState extends State<SmartNotesScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

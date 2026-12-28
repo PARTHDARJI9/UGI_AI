@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme/ugi_theme.dart';
 import 'core/ugi_core.dart';
+import 'services/device_control_service.dart';
 import 'services/dynamic_island_service.dart';
 import 'presentation/screens/dashboard_screen.dart';
+
+final GlobalKey<NavigatorState> pentherNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +23,7 @@ void main() async {
 
   // Initialize UGI Core & Foundation Services
   await UgiCore().initialize();
+  await DeviceControlService().initialize();
   DynamicIslandBridge().initialize();
 
   runApp(const UgiMobileApp());
@@ -40,6 +44,7 @@ class UgiMobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: pentherNavigatorKey,
       title: 'PENTHER',
       debugShowCheckedModeBanner: false,
       theme: UgiTheme.darkTheme,

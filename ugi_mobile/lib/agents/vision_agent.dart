@@ -32,9 +32,9 @@ class VisionAgent extends BaseAgent {
 
     String reply;
     if (query.language == AssistantLanguage.gujarati) {
-      reply = 'વિઝન એનાલિસિસ પૂર્ણ: દ્રશ્યમાં તકનીકી ડેશબોર્ડ, UGI AI ટેલિમેટ્રી અને સિસ્ટમ સ્થિતિ સ્પષ્ટપણે દેખાય છે. તમામ અક્ષરો સફળતાપૂર્વક વાંચવામાં આવ્યા છે.';
+      reply = 'Not available yet — ઓન-ડિવાઇસ AI વિઝન/OCR હજુ ઉપલબ્ધ નથી. ફોટો લેવા માટે Vision સ્ક્રીન વાપરો.';
     } else {
-      reply = 'Vision Scan Complete: I have extracted and verified the text from your camera frame. The document outlines UGI system metrics, active agent states, and local encryption status.';
+      reply = 'Not available yet — on-device AI vision/OCR is not connected yet. Open the Vision screen to capture a photo.';
     }
 
     return AgentResponse(

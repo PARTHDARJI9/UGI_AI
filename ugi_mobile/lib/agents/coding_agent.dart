@@ -30,19 +30,9 @@ class CodingAgent extends BaseAgent {
       ),
     ];
 
-    String reply = 'Here is the clean implementation for your request:\n\n'
-        '```dart\n'
-        '// UGI Proactive Agent Pipeline\n'
-        'class UgiAgentPipeline {\n'
-        '  final AgentRouter router = AgentRouter();\n'
-        '  \n'
-        '  Future<AgentResponse> dispatch(String prompt) async {\n'
-        '    final query = AgentQuery(prompt: prompt);\n'
-        '    return await router.route(query);\n'
-        '  }\n'
-        '}\n'
-        '```\n'
-        'Engineered with strict null-safety and asynchronous stream broadcasting.';
+    final String reply = query.language == AssistantLanguage.gujarati
+        ? 'Not available yet — કોડ જનરેશન માટે ઓનલાઇન AI API જોડેલું નથી.'
+        : 'Not available yet — AI code generation requires an online LLM API key.';
 
     return AgentResponse(
       replyText: reply,

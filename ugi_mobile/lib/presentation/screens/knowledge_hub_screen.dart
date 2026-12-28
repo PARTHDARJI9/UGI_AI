@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/knowledge_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class KnowledgeHubScreen extends StatefulWidget {
   const KnowledgeHubScreen({super.key});
@@ -27,7 +28,8 @@ class _KnowledgeHubScreenState extends State<KnowledgeHubScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: HudBackground(
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
@@ -120,6 +122,7 @@ class _KnowledgeHubScreenState extends State<KnowledgeHubScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

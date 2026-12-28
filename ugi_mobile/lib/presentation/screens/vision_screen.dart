@@ -1,10 +1,13 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/ugi_theme.dart';
+import '../../services/device_control_service.dart';
 import '../../services/vision_service.dart';
 import '../../services/voice_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class VisionScreen extends StatefulWidget {
   const VisionScreen({super.key});
@@ -17,18 +20,29 @@ class _VisionScreenState extends State<VisionScreen> {
   VisionMode _selectedMode = VisionMode.imageAnalysis;
   VisionResult? _lastResult;
   bool _isProcessing = false;
+  String? _capturedImagePath;
 
-  void _runVisionAnalysis({String? customCommand}) async {
+  Future<void> _captureAndAnalyze({required bool fromCamera}) async {
+    final path = await DeviceControlService().captureOrPickImage(fromCamera: fromCamera);
+    if (!mounted || path == null) return;
+    setState(() {
+      _capturedImagePath = path;
+    });
+    _runVisionAnalysis(imagePathOverride: path);
+  }
+
+  void _runVisionAnalysis({String? customCommand, String? imagePathOverride}) async {
     setState(() {
       _isProcessing = true;
     });
 
     final res = await VisionService().processImage(
-      imagePath: 'camera_frame.jpg',
+      imagePath: imagePathOverride ?? _capturedImagePath ?? 'camera_frame.jpg',
       mode: _selectedMode,
       customPrompt: customCommand,
     );
 
+    if (!mounted) return;
     setState(() {
       _lastResult = res;
       _isProcessing = false;
@@ -46,7 +60,8 @@ class _VisionScreenState extends State<VisionScreen> {
       appBar: AppBar(
         title: Text('VISION CENTER', style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: SingleChildScrollView(
+      body: HudBackground(
+        child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -70,6 +85,16 @@ class _VisionScreenState extends State<VisionScreen> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
+                    if (_capturedImagePath != null && File(_capturedImagePath!).existsSync())
+                      Positioned.fill(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: Image.file(
+                            File(_capturedImagePath!),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
                     // Grid targeting HUD
                     Positioned.fill(
                       child: CustomPaint(
@@ -126,6 +151,28 @@ class _VisionScreenState extends State<VisionScreen> {
                   ],
                 ),
               ),
+            ),
+
+            const SizedBox(height: 12),
+
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                    label: const Text('Capture Camera'),
+                    onPressed: () => _captureAndAnalyze(fromCamera: true),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.photo_library_rounded, size: 18),
+                    label: const Text('Pick Image'),
+                    onPressed: () => _captureAndAnalyze(fromCamera: false),
+                  ),
+                ),
+              ],
             ),
 
             const SizedBox(height: 16),
@@ -243,6 +290,7 @@ class _VisionScreenState extends State<VisionScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

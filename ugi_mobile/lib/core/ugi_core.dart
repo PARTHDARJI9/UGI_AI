@@ -18,6 +18,7 @@ import '../services/device_intelligence_service.dart';
 import '../services/pc_connection_service.dart';
 import '../services/security_service.dart';
 import '../services/automation_service.dart';
+import '../services/device_control_service.dart';
 import '../services/proactive_assistant_service.dart';
 
 class UgiCore {
@@ -128,6 +129,33 @@ class UgiCore {
     _conversationStreamController.add(_conversationHistory);
 
     VoiceService().setThinking();
+
+    final langCode = userLang == AssistantLanguage.gujarati
+        ? 'gu'
+        : userLang == AssistantLanguage.hindi
+            ? 'hi'
+            : 'en';
+    final deviceReply = await DeviceControlService().tryExecuteDeviceCommand(input, langCode);
+    if (deviceReply != null) {
+      final assistantMsg = AgentMessage(
+        id: 'ugi_${DateTime.now().millisecondsSinceEpoch}',
+        sender: MessageSender.ugi,
+        text: deviceReply,
+        language: userLang,
+        routedAgent: SpecialistAgentType.automation,
+        thoughtStream: [
+          AgentThoughtStep(
+            agent: SpecialistAgentType.automation,
+            action: 'Native Android Device Control',
+            details: 'Executed hardware/OS action for: "$input"',
+          ),
+        ],
+      );
+      _conversationHistory.add(assistantMsg);
+      _conversationStreamController.add(_conversationHistory);
+      await VoiceService().speak(deviceReply, lang: userLang);
+      return assistantMsg;
+    }
 
     final context = await ContextEngine().buildContext(input);
     final parsedIntent = IntentEngine().parse(input);

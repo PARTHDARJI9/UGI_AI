@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../core/theme/ugi_theme.dart';
 import '../../services/security_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class SecurityScreen extends StatefulWidget {
   const SecurityScreen({super.key});
@@ -17,6 +18,20 @@ class _SecurityScreenState extends State<SecurityScreen> {
   final TextEditingController _pinCtrl = TextEditingController();
   Map<String, PermissionStatus> _permissionStatuses = {};
   bool _isLoadingPerms = true;
+  List<Map<String, dynamic>> _flaggedApps = [];
+  bool _isScanningApps = false;
+  bool _hasScannedApps = false;
+
+  Future<void> _runAppThreatScan() async {
+    setState(() => _isScanningApps = true);
+    final apps = await SecurityService().scanPhoneAppsForThreats();
+    if (!mounted) return;
+    setState(() {
+      _flaggedApps = apps;
+      _isScanningApps = false;
+      _hasScannedApps = true;
+    });
+  }
 
   @override
   void initState() {
@@ -42,7 +57,8 @@ class _SecurityScreenState extends State<SecurityScreen> {
       appBar: AppBar(
         title: Text('SECURITY & VAULT', style: GoogleFonts.orbitron(fontSize: 16, fontWeight: FontWeight.bold)),
       ),
-      body: ListView(
+      body: HudBackground(
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           // 1. Biometrics & PIN Card
@@ -110,6 +126,125 @@ class _SecurityScreenState extends State<SecurityScreen> {
                     ),
                   ],
                 ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // 1B. Unknown & Risky App Scanner
+          Text(
+            'UNKNOWN APPS & PERMISSION GUARD',
+            style: GoogleFonts.orbitron(fontSize: 11, fontWeight: FontWeight.bold, color: UgiTheme.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          GlassCard(
+            borderColor: UgiTheme.cyan.withValues(alpha: 0.35),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.radar_rounded, color: UgiTheme.cyan, size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Detect sideloaded / unknown apps using sensitive permissions (Camera, Mic, SMS, Contacts, Overlay).',
+                        style: TextStyle(fontSize: 11.5, color: UgiTheme.textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    icon: _isScanningApps
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.security_rounded, size: 18),
+                    label: Text(_isScanningApps ? 'Scanning Installed Apps...' : 'Scan Unknown Apps & Permissions'),
+                    onPressed: _isScanningApps ? null : _runAppThreatScan,
+                  ),
+                ),
+                if (_hasScannedApps) ...[
+                  const SizedBox(height: 10),
+                  if (_flaggedApps.isEmpty)
+                    const Text(
+                      'No suspicious or sideloaded high-permission apps detected.',
+                      style: TextStyle(fontSize: 12, color: UgiTheme.emerald, fontWeight: FontWeight.w600),
+                    )
+                  else
+                    Column(
+                      children: _flaggedApps.map((app) {
+                        final isHigh = app['riskLevel'] == 'HIGH';
+                        final color = isHigh ? UgiTheme.rose : UgiTheme.amber;
+                        final perms = (app['permissions'] as List?)?.join(', ') ?? '';
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: color.withValues(alpha: 0.35)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            app['appName']?.toString() ?? 'Unknown',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: color.withValues(alpha: 0.2),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            '${app['riskLevel']}',
+                                            style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Source: ${app['installer']} • Perms: $perms',
+                                      style: const TextStyle(fontSize: 11, color: UgiTheme.textSecondary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  final pkg = app['packageName']?.toString() ?? '';
+                                  if (pkg.isNotEmpty) {
+                                    SecurityService().openAppSettings(pkg);
+                                  }
+                                },
+                                child: const Text('Inspect', style: TextStyle(fontSize: 11.5)),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                ],
               ],
             ),
           ),
@@ -208,6 +343,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

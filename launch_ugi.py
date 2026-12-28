@@ -53,11 +53,13 @@ os.environ["TORCH_HOME"] = os.path.join(cache_dir, "torch")
 os.environ["EASYOCR_MODULE_PATH"] = os.path.join(cache_dir, "easyocr")
 os.environ["SENTENCE_TRANSFORMERS_HOME"] = os.path.join(cache_dir, "sentence_transformers")
 
-# Set UGI process priority so Windows OS and other apps never lag
+# Keep normal process priority so real-time UI and Air Control stay smooth
 try:
     import psutil
     p = psutil.Process()
-    p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    p.nice(psutil.NORMAL_PRIORITY_CLASS)
+except Exception:
+    pass
 except Exception:
     pass
 

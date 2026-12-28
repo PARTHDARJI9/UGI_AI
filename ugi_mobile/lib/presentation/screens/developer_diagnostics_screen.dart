@@ -5,6 +5,7 @@ import '../../core/theme/ugi_theme.dart';
 import '../../services/device_intelligence_service.dart';
 import '../../services/pc_connection_service.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/hud_widgets.dart';
 
 class DeveloperDiagnosticsScreen extends StatelessWidget {
   const DeveloperDiagnosticsScreen({super.key});
@@ -19,7 +20,8 @@ class DeveloperDiagnosticsScreen extends StatelessWidget {
           style: GoogleFonts.inter(fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.3),
         ),
       ),
-      body: SafeArea(
+      body: HudBackground(
+        child: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -150,6 +152,7 @@ class DeveloperDiagnosticsScreen extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 

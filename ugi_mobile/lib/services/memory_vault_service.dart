@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import '../core/models/memory_item.dart';
@@ -8,6 +9,26 @@ class MemoryVaultService {
   static final MemoryVaultService _instance = MemoryVaultService._internal();
   factory MemoryVaultService() => _instance;
   MemoryVaultService._internal();
+
+  static const MethodChannel _cryptoChannel = MethodChannel('com.ugi.ai.ugi_mobile/device_control');
+
+  Future<String> _encrypt(String text) async {
+    if (text.isEmpty) return text;
+    try {
+      return await _cryptoChannel.invokeMethod<String>('vaultEncrypt', {'text': text}) ?? text;
+    } catch (_) {
+      return text;
+    }
+  }
+
+  Future<String> _decrypt(String text) async {
+    if (!text.startsWith('ENC_GCM:')) return text;
+    try {
+      return await _cryptoChannel.invokeMethod<String>('vaultDecrypt', {'text': text}) ?? text;
+    } catch (_) {
+      return text;
+    }
+  }
 
   Database? _db;
   final _memoriesStreamController = StreamController<List<MemoryItem>>.broadcast();
@@ -120,14 +141,24 @@ class MemoryVaultService {
       orderBy: 'is_pinned DESC, updated_at DESC',
     );
 
-    final list = result.map((m) => MemoryItem.fromMap(m)).toList();
+    final rawList = result.map((m) => MemoryItem.fromMap(m)).toList();
+    final list = <MemoryItem>[];
+    for (final item in rawList) {
+      list.add(item.copyWith(
+        title: await _decrypt(item.title),
+        content: await _decrypt(item.content),
+      ));
+    }
     _memoriesStreamController.add(list);
     return list;
   }
 
   Future<int> addMemory(MemoryItem item) async {
     final db = await database;
-    final id = await db.insert('memory_vault', item.toMap());
+    final map = Map<String, dynamic>.from(item.toMap());
+    map['title'] = await _encrypt(item.title);
+    map['content'] = await _encrypt(item.content);
+    final id = await db.insert('memory_vault', map);
     await getAllMemories();
     return id;
   }
