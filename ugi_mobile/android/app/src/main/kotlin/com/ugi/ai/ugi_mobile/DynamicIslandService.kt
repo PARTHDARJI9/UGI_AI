@@ -369,9 +369,17 @@ class DynamicIslandService : Service() {
         resetSiriSilenceTimer()
 
         try {
+            speechRecognizer?.cancel()
             speechRecognizer?.destroy()
-            val sr = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer = sr
+            speechRecognizer = null
+        } catch (_: Exception) {}
+
+        // Give Samsung/Google SpeechRecognizer 250ms after destroy() to avoid ERROR_RECOGNIZER_BUSY
+        mainHandler.postDelayed({
+            if (siriOverlayView == null) return@postDelayed
+            try {
+                val sr = SpeechRecognizer.createSpeechRecognizer(this)
+                speechRecognizer = sr
             var commandHandled = false
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -424,6 +432,7 @@ class DynamicIslandService : Service() {
         } catch (_: Exception) {
             dismissSiriCircle(resumeWake = true)
         }
+        }, 250)
     }
 
     private fun executeBackgroundCommandDirectly(raw: String): Boolean {

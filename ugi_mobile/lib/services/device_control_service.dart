@@ -1087,7 +1087,11 @@ class DeviceControlService {
 
     // 10. Read WhatsApp / Notifications + optionally open WhatsApp
     final mentionsWhatsApp = lower.contains('whatsapp') || lower.contains('વોટ્સએપ') || lower.contains('व्हाट्सएप');
-    final asksToOpen = lower.contains('open') || lower.contains('khol') || lower.contains('ખોલ') || lower.contains('खोल');
+    final asksToOpen = lower.contains('open') ||
+        lower.contains('khol') ||
+        lower.contains('ખોલ') ||
+        lower.contains('ઓપન') ||
+        lower.contains('खोल');
     final wantsMessageSend = lower.contains('send') ||
         lower.contains('mokal') ||
         lower.contains('mokalvo') ||
@@ -1548,11 +1552,12 @@ class DeviceControlService {
     if (lower.startsWith('open ') ||
         lower.startsWith('launch ') ||
         lower.contains('ખોલ') ||
+        lower.contains('ઓપન') ||
         lower.contains('ચલાવ') ||
         lower.contains('खोलो') ||
         lower.contains('चलाओ')) {
       final appQuery = rawInput
-          .replaceAll(RegExp(r'(open|launch|please|ખોલો|ખોલ|ચલાવો|ચલાવ|खोलो|चलाओ|એપ|ऐप)', caseSensitive: false), '')
+          .replaceAll(RegExp(r'(open|launch|please|ખોલો|ખોલ|ઓપન|ચલાવો|ચલાવ|खोलो|चलाओ|એપ|ऐप)', caseSensitive: false), '')
           .trim();
       if (appQuery.isNotEmpty) {
         final launchedName = await openApp(appQuery);

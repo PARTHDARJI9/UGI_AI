@@ -71,7 +71,6 @@ class _SiriLiveOverlayState extends State<SiriLiveOverlay> {
 
     setState(() {
       _statusText = 'સાંભળી રહ્યો છું... (બોલો)';
-      _listeningStarted = true;
     });
     _resetSilenceTimer();
 
@@ -94,6 +93,9 @@ class _SiriLiveOverlayState extends State<SiriLiveOverlay> {
         }
       },
     );
+    if (mounted && !_closing) {
+      _listeningStarted = true;
+    }
   }
 
   void _resetSilenceTimer() {
