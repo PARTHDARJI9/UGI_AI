@@ -29,3 +29,8 @@ scratch_oww.py
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Model caches & oversized >100MB 3D assets (kept locally, excluded from GitHub)
+.cache/
+digital_human/assets/esper_zero_-_neverness_to_everness.glb
+digital_human/assets/uploads_files_4214851_Tessa.glb
