@@ -16,7 +16,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal, QObject
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -34,8 +34,6 @@ from PySide6.QtWidgets import (
 
 from ui.penther_pc.ai_brain import AiBrain
 from ui.penther_pc.services import PersistenceService
-
-ASSET_HOLOGRAM = Path(__file__).resolve().parents[2] / "assets" / "stonic_hologram.png"
 
 
 class _Bridge(QObject):
@@ -134,6 +132,86 @@ class NeonCircuitBridge(QWidget):
             p.drawLine(0, int(y1), int(mid_x), int(y1))
             p.drawLine(int(mid_x), int(y1), int(mid_x), int(y2))
             p.drawLine(int(mid_x), int(y2), w, int(y2))
+
+
+class HologramAvatarWidget(QWidget):
+    """Live animated QPainter ethereal cyan holographic female silhouette (no static PNG)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(268, 200)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(35)
+
+    def _tick(self):
+        self._phase = (self._phase + 0.06) % math.tau
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        cx, cy = self.width() / 2, self.height() / 2 + 4
+        breathe = 2.6 * math.sin(self._phase)
+        glow_pulse = 6.0 * math.sin(self._phase * 1.4)
+
+        # Ambient mist backdrop glow
+        aura = QRadialGradient(cx, cy - 8, 118 + glow_pulse)
+        aura.setColorAt(0.0, QColor(125, 211, 252, 95))
+        aura.setColorAt(0.45, QColor(34, 211, 238, 48))
+        aura.setColorAt(1.0, QColor(7, 17, 24, 0))
+        p.setBrush(aura)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(int(cx - 125), int(cy - 125), 250, 250)
+
+        # Draped luminous shoulders & collarbone mist
+        shoulders = QPainterPath()
+        shoulders.moveTo(cx - 92, cy + 78 + breathe)
+        shoulders.cubicTo(cx - 78, cy + 28, cx - 34, cy + 16, cx - 15, cy - 2)
+        shoulders.lineTo(cx + 15, cy - 2)
+        shoulders.cubicTo(cx + 34, cy + 16, cx + 78, cy + 28, cx + 92, cy + 78 + breathe)
+        shoulders.cubicTo(cx + 34, cy + 92, cx - 34, cy + 92, cx - 92, cy + 78 + breathe)
+        s_grad = QRadialGradient(cx, cy + 38, 95)
+        s_grad.setColorAt(0.0, QColor(224, 247, 255, 195))
+        s_grad.setColorAt(0.55, QColor(56, 189, 248, 105))
+        s_grad.setColorAt(1.0, QColor(7, 17, 24, 0))
+        p.setBrush(s_grad)
+        p.setPen(QPen(QColor(186, 230, 253, 110), 1.1))
+        p.drawPath(shoulders)
+
+        # Flowing layered holographic hair waves
+        hair = QPainterPath()
+        hair.moveTo(cx - 64, cy + 36 + breathe)
+        hair.cubicTo(cx - 86, cy - 22, cx - 44, cy - 84, cx + 4, cy - 86 + breathe * 0.4)
+        hair.cubicTo(cx + 52, cy - 82, cx + 72, cy - 26, cx + 54, cy + 30 + breathe)
+        hair.cubicTo(cx + 38, cy + 10, cx + 26, cy - 16, cx + 22, cy - 36)
+        hair.cubicTo(cx + 6, cy - 60, cx - 22, cy - 54, cx - 28, cy - 22)
+        hair.cubicTo(cx - 38, cy + 6, cx - 44, cy + 22, cx - 64, cy + 36 + breathe)
+        h_grad = QRadialGradient(cx - 8, cy - 38, 86)
+        h_grad.setColorAt(0.0, QColor(240, 249, 255, 220))
+        h_grad.setColorAt(0.5, QColor(103, 232, 249, 130))
+        h_grad.setColorAt(1.0, QColor(14, 116, 144, 15))
+        p.setBrush(h_grad)
+        p.setPen(QPen(QColor(186, 230, 253, 140), 1.2))
+        p.drawPath(hair)
+
+        # Abstract luminous faceless head
+        head_grad = QRadialGradient(cx + 9, cy - 32 + breathe * 0.4, 34)
+        head_grad.setColorAt(0.0, QColor(248, 250, 252, 240))
+        head_grad.setColorAt(0.55, QColor(125, 211, 252, 165))
+        head_grad.setColorAt(1.0, QColor(56, 189, 248, 20))
+        p.setBrush(head_grad)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(int(cx - 23), int(cy - 62 + breathe * 0.4), 46, 56)
+
+        # Subtle floating cyan dust particles
+        for i in range(14):
+            ang = self._phase * 0.7 + i * 0.45
+            px = cx + (72 + (i % 4) * 14) * math.cos(ang)
+            py = cy - 10 + (54 + (i % 3) * 12) * math.sin(ang * 1.15)
+            p.setBrush(QColor(186, 230, 253, 165))
+            p.drawEllipse(int(px), int(py), 2, 2)
 
 
 class IsometricLayersVisual(QWidget):
@@ -418,15 +496,7 @@ class StonicReplicaWindow(QMainWindow):
         hl.setContentsMargins(8, 8, 8, 8)
         hl.setSpacing(0)
 
-        holo_img = QLabel()
-        holo_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        holo_img.setStyleSheet("border:none; background:transparent;")
-        if ASSET_HOLOGRAM.is_file():
-            pix = QPixmap(str(ASSET_HOLOGRAM)).scaled(
-                268, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
-            holo_img.setPixmap(pix)
-        hl.addWidget(holo_img, 1)
+        hl.addWidget(HologramAvatarWidget(), 1)
 
         # Bottom voice channel status pill inside hologram box
         status_pill = QFrame()
