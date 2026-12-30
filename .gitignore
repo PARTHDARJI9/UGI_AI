@@ -32,5 +32,9 @@ Thumbs.db
 
 # Model caches & oversized >100MB 3D assets (kept locally, excluded from GitHub)
 .cache/
+build/
+dist/
+tools/
+downloads/*.png
 digital_human/assets/esper_zero_-_neverness_to_everness.glb
 digital_human/assets/uploads_files_4214851_Tessa.glb

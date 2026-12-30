@@ -1,0 +1,73 @@
+"""Automated tests for PENTHER PC core services, AI Brain, TOTP, and Remote Tunnel."""
+
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+from core.communication.remote_tunnel import RemoteTunnelManager
+from ui.penther_pc.ai_brain import AiBrain
+from ui.penther_pc.services import PersistenceService, SecurityVaultService
+from ui.penther_pc.totp_auth import (
+    _totp_at,
+    get_or_create_totp_secret,
+    verify_totp_code,
+)
+
+
+def test_persistence_and_security_vault(tmp_path: Path):
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ), patch("ui.penther_pc.services.VAULT_FILE", tmp_path / "vault.enc"):
+        store = PersistenceService()
+        store.add_activity("Test", "Secret details")
+        store.save()
+        assert (tmp_path / "state.json").is_file()
+        assert len(store.state["recent_activities"]) == 1
+
+        vault = SecurityVaultService(store)
+        ok, _ = vault.set_master_pin("2468")
+        assert ok is True
+        assert vault.verify_pin("2468")[0] is True
+        assert vault.verify_pin("9999")[0] is False
+
+
+def test_ai_brain_offline_math_and_confirmation(tmp_path: Path):
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        brain = AiBrain(store)
+        brain.set_model("Offline Local Brain")
+
+        res_math = brain.process("25 * 4 + 10")
+        assert "110" in res_math["reply"]
+        assert res_math["source"] == "Local Brain"
+
+        res_lock = brain.process("lock my pc", confirm_callback=lambda *_: False)
+        assert res_lock["action"] is None
+        assert "રદ" in res_lock["reply"]
+
+
+def test_totp_generation_and_verification(tmp_path: Path):
+    secret_file = tmp_path / "totp_secret.key"
+    with patch("ui.penther_pc.totp_auth.DATA_DIR", str(tmp_path)), patch(
+        "ui.penther_pc.totp_auth.TOTP_SECRET_FILE", str(secret_file)
+    ):
+        secret = get_or_create_totp_secret()
+        assert len(secret) >= 16
+        code = _totp_at(secret, int(time.time() // 30))
+        assert len(code) == 6 and code.isdigit()
+        assert verify_totp_code(code, secret=secret) is True
+
+
+def test_remote_tunnel_status_and_stop(tmp_path: Path):
+    mgr = RemoteTunnelManager(port=8083)
+    mgr.state_dir = tmp_path
+    mgr.state_file = tmp_path / "tunnel_state.json"
+    status = mgr.get_status()
+    assert status["port"] == 8083
+    assert "cloudflared_available" in status
+    assert "tailscale_available" in status
+
+    stopped = mgr.stop_tunnel()
+    assert stopped["process_running"] is False

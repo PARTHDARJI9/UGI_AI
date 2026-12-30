@@ -69,7 +69,7 @@ _env_pin = os.getenv("UGI_MOBILE_PIN", "").strip()
 if _env_pin and _env_pin != "0000":
     AUTH_PIN = _env_pin
 else:
-    AUTH_PIN = secrets.token_hex(4).upper()
+    AUTH_PIN = str(secrets.randbelow(90000000) + 10000000)
 logger.info(f"PENTHER PC Pairing Code (one-time/session): {AUTH_PIN}")
 print(f"\n>>> PENTHER PC PAIRING CODE (PIN): {AUTH_PIN} <<<\n", flush=True)
 try:
@@ -411,6 +411,18 @@ async def get_history(token: str = Depends(verify_jwt)):
     history = db.get_recent_history(limit=50)
     return {"history": history}
 
+@app.post("/api/ios/ask")
+@limiter.limit("60/minute")
+async def ios_ask_ai(request: Request, req: ChatRequest):
+    """Answer mobile AI chat using local Ollama / AiBrain without requiring OpenAI credits."""
+    def _run():
+        from ui.penther_pc.services import PersistenceService
+        from ui.penther_pc.ai_brain import AiBrain
+        brain = AiBrain(PersistenceService())
+        return brain.process(req.text)
+    res = await asyncio.to_thread(_run)
+    return {"reply": res.get("reply", ""), "source": res.get("source", "Local Brain")}
+
 @app.post("/api/chat")
 @limiter.limit("200/minute")
 async def send_chat(request: Request, req: ChatRequest, token: str = Depends(verify_jwt)):
@@ -640,6 +652,21 @@ async def get_webcam(request: Request, token: str = Depends(verify_jwt)):
         raise HTTPException(status_code=500, detail="Failed to capture webcam frame")
         
     return {"status": "success", "image": frame_base64}
+
+@app.get("/api/tunnel")
+async def get_tunnel_status():
+    from core.communication.remote_tunnel import get_tunnel_manager
+    return get_tunnel_manager(port=8083).get_status()
+
+@app.post("/api/tunnel/start")
+async def start_remote_tunnel(auto_download: bool = False, token: str = Depends(verify_jwt)):
+    from core.communication.remote_tunnel import get_tunnel_manager
+    return await asyncio.to_thread(get_tunnel_manager(port=8083).start_tunnel, 8083, auto_download)
+
+@app.post("/api/tunnel/stop")
+async def stop_remote_tunnel(token: str = Depends(verify_jwt)):
+    from core.communication.remote_tunnel import get_tunnel_manager
+    return get_tunnel_manager(port=8083).stop_tunnel()
 
 @app.websocket("/ws/monitor")
 async def websocket_monitor_endpoint(websocket: WebSocket):

@@ -13,12 +13,12 @@ from ui.penther_pc.services import PersistenceService, WindowsControlService
 
 
 class AiBrain:
-    MODELS = ["gpt-4o-mini", "gpt-4o", "Offline Local Brain"]
+    MODELS = ["Ollama (Local Free AI)", "gpt-4o-mini", "gpt-4o", "Offline Local Brain"]
 
     def __init__(self, store: PersistenceService):
         self.store = store
         self.history: list[dict] = []
-        self.selected_model: str = self.store.state.get("ai_model", "gpt-4o-mini")
+        self.selected_model: str = self.store.state.get("ai_model", "Ollama (Local Free AI)")
 
     def set_model(self, model_name: str):
         if model_name in self.MODELS:
@@ -26,10 +26,41 @@ class AiBrain:
             self.store.state["ai_model"] = model_name
             self.store.save()
 
-    def _get_api_key(self) -> str:
+    def _ask_ollama(self, msgs: list[dict]) -> tuple[str | None, str]:
+        """Query local Ollama server (RAM-safe, zero cost)."""
+        import json
+        import urllib.request
+        from pathlib import Path
         try:
             from dotenv import load_dotenv
-            load_dotenv()
+            load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env", override=True)
+        except Exception:
+            pass
+
+        host = (os.getenv("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/")
+        model = (os.getenv("OLLAMA_MODEL") or "qwen2.5:1.5b").strip()
+        try:
+            req = urllib.request.Request(
+                f"{host}/api/chat",
+                data=json.dumps({"model": model, "messages": msgs, "stream": False}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            ans = ((data.get("message") or {}).get("content") or "").strip()
+            if ans:
+                return ans, f"Ollama ({model})"
+        except Exception:
+            pass
+        return None, ""
+
+    def _get_api_key(self) -> str:
+        try:
+            from pathlib import Path
+            from dotenv import load_dotenv
+            env_path = Path(__file__).resolve().parents[2] / ".env"
+            load_dotenv(dotenv_path=env_path, override=True)
         except Exception:
             pass
         return (os.getenv("OPENAI_API_KEY") or "").strip()
@@ -123,33 +154,48 @@ class AiBrain:
             except Exception:
                 pass
 
-        # 3. Online LLM Brain (when configured & not Offline mode)
+        # 3. Online / Local Ollama LLM Brain
+        msgs = [
+            {
+                "role": "system",
+                "content": (
+                    "You are PENTHER, Parth's intelligent Windows AI assistant. "
+                    "Reply concisely and naturally in the user's language (Gujarati, English, or Gujarati-English mix). "
+                    "Never invent fake system actions."
+                ),
+            }
+        ]
+        for h in self.history[-6:]:
+            msgs.append({"role": h["role"], "content": h["content"]})
+
+        if self.selected_model == "Ollama (Local Free AI)":
+            ans, src = self._ask_ollama(msgs)
+            if ans:
+                return self._finish(ans, src)
+
         api_key = self._get_api_key()
-        if api_key and len(api_key) > 20 and self.selected_model != "Offline Local Brain":
+        if api_key and len(api_key) > 20 and self.selected_model not in ("Offline Local Brain", "Ollama (Local Free AI)"):
             try:
                 from openai import OpenAI
                 client = OpenAI(api_key=api_key, timeout=12.0)
-                msgs = [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are PENTHER, Parth's intelligent Windows AI assistant. "
-                            "Reply concisely and naturally in the user's language (Gujarati, English, or Gujarati-English mix). "
-                            "Never invent fake system actions."
-                        ),
-                    }
-                ]
-                for h in self.history[-6:]:
-                    msgs.append({"role": h["role"], "content": h["content"]})
                 resp = client.chat.completions.create(model=self.selected_model, messages=msgs, max_tokens=280)
                 ans = (resp.choices[0].message.content or "").strip()
                 if ans:
                     return self._finish(ans, f"OpenAI ({self.selected_model})")
-            except Exception as e:
+            except Exception:
+                # Auto-fallback to free local Ollama if OpenAI fails/exhausted
+                ans, src = self._ask_ollama(msgs)
+                if ans:
+                    return self._finish(ans, src)
                 return self._finish(
-                    f"ઓનલાઇન AI કનેક્ટ ન થયું ({e}). લોકલ મોડમાં તમે Open WhatsApp/Chrome, Search Google, Screenshot, Screen AI, કે Gesture Control વાપરી શકો છો.",
+                    "ઓનલાઇન AI કનેક્ટ ન થયું. લોકલ મોડમાં તમે Open WhatsApp/Chrome, Search Google, Screenshot, Screen AI, કે Gesture Control વાપરી શકો છો.",
                     "Local Brain (Offline Fallback)",
                 )
+
+        if self.selected_model != "Offline Local Brain":
+            ans, src = self._ask_ollama(msgs)
+            if ans:
+                return self._finish(ans, src)
 
         # 4. Friendly offline conversational fallback
         if any(g in lower for g in ["hey", "hi", "hello", "હાય", "હેલો", "કેમ છો", "kem cho"]):

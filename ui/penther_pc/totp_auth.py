@@ -60,7 +60,7 @@ def verify_totp_code(code: str, secret: str | None = None) -> bool:
         return False
     sec = secret or get_or_create_totp_secret()
     now_step = int(time.time() // 30)
-    for delta in (-1, 0, 1):
+    for delta in range(-3, 4):
         if hmac.compare_digest(_totp_at(sec, now_step + delta), clean):
             return True
     return False

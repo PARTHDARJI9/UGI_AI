@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="gu">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -7,71 +7,125 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PENTHER" />
   <link rel="apple-touch-icon" href="/ios/logo.png" />
-  <title>PENTHER iOS</title>
+  <title>PENTHER</title>
   <style>
-    :root { --bg:#0B0F17; --card:#161E2E; --border:#243044; --pri:#38BDF8; --sec:#2563EB; --txt:#F8FAFC; --muted:#94A3B8; --ok:#10B981; --err:#EF4444; }
+    :root { --bg:#0B0F17; --surf:#111827; --card:#161E2E; --border:#243044; --pri:#38BDF8; --sec:#2563EB; --txt:#F8FAFC; --muted:#94A3B8; --ok:#10B981; --warn:#F59E0B; }
     * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-    body { margin:0; background:var(--bg); color:var(--txt); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom) 14px; }
-    .hdr { display:flex; align-items:center; justify-content:space-between; padding:14px 4px; }
-    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:18px; }
-    .brand img { width:34px; height:34px; border-radius:9px; }
-    .badge { font-size:11px; padding:4px 10px; border-radius:999px; background:#1E293B; color:var(--muted); font-weight:700; }
-    .badge.ok { background:rgba(16,185,129,.18); color:var(--ok); }
+    body { margin:0; background:var(--bg); color:var(--txt); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; display:flex; flex-direction:column; height:100vh; padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom); }
+    .hdr { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; background:var(--surf); border-bottom:1px solid var(--border); }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:17px; }
+    .brand img { width:30px; height:30px; border-radius:8px; }
+    .pill { font-size:11px; padding:4px 10px; border-radius:999px; background:rgba(16,185,129,.16); color:var(--ok); font-weight:700; }
+    .main { flex:1; overflow-y:auto; padding:14px; }
+    .tab { display:none; }
+    .tab.active { display:block; }
+    .orb-wrap { display:flex; flex-direction:column; align-items:center; padding:12px 0 16px; }
+    .orb { width:84px; height:84px; border-radius:50%; background:radial-gradient(circle at 35% 35%, #EAF6FF, #38BDF8 45%, #2563EB 85%); box-shadow:0 0 28px rgba(56,189,248,.45); animation:pulse 2.4s infinite ease-in-out; }
+    @keyframes pulse { 0%,100%{transform:scale(.95)} 50%{transform:scale(1.05)} }
     .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; margin-bottom:12px; }
-    input, button { font-size:15px; border-radius:12px; border:1px solid var(--border); padding:11px 13px; background:#0F172A; color:var(--txt); }
-    button { background:var(--sec); border:none; font-weight:700; cursor:pointer; }
-    button.sec { background:#1E293B; }
+    .chat { display:flex; flex-direction:column; gap:10px; min-height:220px; max-height:42vh; overflow-y:auto; margin-bottom:10px; }
+    .msg { padding:10px 13px; border-radius:14px; font-size:14px; line-height:1.45; max-width:88%; word-wrap:break-word; }
+    .msg.u { align-self:flex-end; background:var(--sec); color:#fff; }
+    .msg.a { align-self:flex-start; background:var(--surf); border:1px solid var(--border); }
+    .tag { font-size:10px; font-weight:800; color:var(--warn); margin-bottom:3px; }
     .row { display:flex; gap:8px; align-items:center; }
-    .row > input { flex:1; min-width:0; }
-    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-    .chat { max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
-    .msg { padding:10px 12px; border-radius:14px; font-size:14px; line-height:1.4; max-width:88%; }
-    .msg.u { align-self:flex-end; background:var(--sec); }
-    .msg.a { align-self:flex-start; background:#111827; border:1px solid var(--border); }
-    .stats { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; text-align:center; }
-    .stat-v { font-size:18px; font-weight:800; color:var(--pri); }
-    .stat-l { font-size:11px; color:var(--muted); }
-    .modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; padding:20px; z-index:99; }
+    input { flex:1; min-width:0; font-size:15px; border-radius:12px; border:1px solid var(--border); padding:11px 13px; background:#0F172A; color:var(--txt); }
+    button { font-size:14px; border-radius:12px; border:none; padding:11px 14px; background:var(--sec); color:#fff; font-weight:700; cursor:pointer; }
+    button.sec { background:#1E293B; border:1px solid var(--border); }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .nav { display:flex; background:var(--surf); border-top:1px solid var(--border); padding:6px 4px; }
+    .nav button { flex:1; background:transparent; color:var(--muted); font-size:11px; padding:6px 2px; border-radius:10px; }
+    .nav button.active { color:var(--pri); background:rgba(56,189,248,.12); }
+    .item { display:flex; justify-content:space-between; align-items:center; padding:10px; background:var(--surf); border:1px solid var(--border); border-radius:12px; margin-bottom:8px; font-size:14px; }
+    .modal { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; padding:20px; z-index:99; }
     .modal.show { display:flex; }
-    .modal-box { background:var(--card); border:1px solid var(--ok); border-radius:18px; padding:20px; width:100%; max-width:340px; text-align:center; }
+    .modal-box { background:var(--card); border:1px solid var(--ok); border-radius:18px; padding:20px; width:100%; max-width:330px; text-align:center; }
   </style>
 </head>
 <body>
   <div class="hdr">
     <div class="brand"><img src="/ios/logo.png" alt="PENTHER"/> PENTHER</div>
-    <div id="statusBadge" class="badge">DISCONNECTED</div>
+    <div id="topStatus" class="pill">● AI ONLINE</div>
   </div>
 
-  <div class="card">
-    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">PC Bridge (Port 8083 • Google Authenticator 6-digit PIN)</div>
-    <div class="row">
-      <input id="pinInput" type="password" inputmode="numeric" placeholder="6-digit Auth PIN" />
-      <button onclick="connectWs()">Connect</button>
+  <div class="main">
+    <!-- TAB 1: MOBILE AI ASSISTANT -->
+    <div id="tab0" class="tab active">
+      <div class="orb-wrap">
+        <div class="orb" onclick="startVoice()"></div>
+        <div style="font-size:12px;color:var(--muted);margin-top:8px;">નમસ્તે Parth! બોલો કે નીચે લખો</div>
+      </div>
+
+      <div class="card">
+        <div class="chat" id="chatBox">
+          <div class="msg a"><div class="tag">PENTHER AI</div>બોલો Parth! તમે કહો તે કામ કરી આપું — WhatsApp, YouTube, Maps, Google Search, Notes, Tasks કે હિસાબ (દા.ત. "500 petrol ane 200 nasto").</div>
+        </div>
+        <div class="row">
+          <button class="sec" onclick="startVoice()">🎙</button>
+          <input id="cmdInput" placeholder="Gujarati, Hindi or English..." onkeydown="if(event.key==='Enter')sendMobileCmd()" />
+          <button onclick="sendMobileCmd()">➤</button>
+        </div>
+      </div>
+
+      <div class="grid">
+        <button class="sec" onclick="openIphoneApp('whatsapp')">💬 WhatsApp</button>
+        <button class="sec" onclick="openIphoneApp('youtube')">▶ YouTube</button>
+        <button class="sec" onclick="openIphoneApp('maps')">🗺 Maps</button>
+        <button class="sec" onclick="openIphoneApp('google')">🔍 Google</button>
+      </div>
+    </div>
+
+    <!-- TAB 2: NOTES & TASKS (SAVED ON IPHONE) -->
+    <div id="tab1" class="tab">
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:8px;">📝 Smart Notes & Tasks (iPhone)</div>
+        <div class="row">
+          <input id="noteInput" placeholder="નવો ટાસ્ક કે નોટ લખો..." onkeydown="if(event.key==='Enter')addNote()" />
+          <button onclick="addNote()">+ Add</button>
+        </div>
+      </div>
+      <div id="notesList"></div>
+    </div>
+
+    <!-- TAB 3: PHONE QUICK TOOLS -->
+    <div id="tab2" class="tab">
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:10px;">📱 iPhone Quick Actions</div>
+        <div class="grid">
+          <button class="sec" onclick="openIphoneApp('whatsapp')">💬 WhatsApp</button>
+          <button class="sec" onclick="openIphoneApp('youtube')">▶ YouTube</button>
+          <button class="sec" onclick="openIphoneApp('maps')">🗺 Apple/Google Maps</button>
+          <button class="sec" onclick="openIphoneApp('phone')">📞 Phone Dialer</button>
+          <button class="sec" onclick="openIphoneApp('translate')">🌐 Translate</button>
+          <button class="sec" onclick="openIphoneApp('news')">📰 Gujarati News</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: OPTIONAL PC BRIDGE -->
+    <div id="tab3" class="tab">
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px;">📡 Optional PC Remote</div>
+        <div id="pcState" style="font-size:12px;color:var(--muted);margin-bottom:10px;">PC Bridge: Disconnected</div>
+        <div class="row">
+          <input id="pinInput" type="password" inputmode="numeric" placeholder="Number Code (e.g. 63175576)" />
+          <button onclick="connectWs()">Connect</button>
+        </div>
+      </div>
+      <div class="card grid">
+        <button class="sec" onclick="pcAction('open_app',{app:'whatsapp'})">PC WhatsApp</button>
+        <button class="sec" onclick="pcAction('open_app',{app:'chrome'})">PC Chrome</button>
+        <button class="sec" onclick="pcAction('screenshot',{})">PC Screenshot</button>
+        <button class="sec" onclick="pcAction('volume_up',{})">PC Volume +</button>
+      </div>
     </div>
   </div>
 
-  <div class="card stats">
-    <div><div id="cpuV" class="stat-v">--%</div><div class="stat-l">CPU</div></div>
-    <div><div id="ramV" class="stat-v">--%</div><div class="stat-l">RAM</div></div>
-    <div><div id="gpuV" class="stat-v">--%</div><div class="stat-l">GPU</div></div>
-  </div>
-
-  <div class="card">
-    <div class="chat" id="chatBox">
-      <div class="msg a">નમસ્તે Parth! PENTHER iOS તૈયાર છે. 6-digit PIN થી કનેક્ટ કરીને PC કંટ્રોલ કે કમાન્ડ આપો.</div>
-    </div>
-    <div class="row">
-      <button class="sec" onclick="startVoice()">🎙</button>
-      <input id="cmdInput" placeholder="Open WhatsApp, Chrome, Screenshot..." onkeydown="if(event.key==='Enter')sendCmd()" />
-      <button onclick="sendCmd()">Send</button>
-    </div>
-  </div>
-
-  <div class="card grid">
-    <button class="sec" onclick="quickApp('whatsapp')">💬 WhatsApp</button>
-    <button class="sec" onclick="quickApp('chrome')">🌐 Chrome</button>
-    <button class="sec" onclick="sendAction('screenshot')">📸 Screenshot</button>
-    <button class="sec" onclick="sendAction('volume_up')">🔊 Volume +</button>
+  <div class="nav">
+    <button id="nb0" class="active" onclick="showTab(0)">🎙 AI Chat</button>
+    <button id="nb1" onclick="showTab(1)">📝 Notes</button>
+    <button id="nb2" onclick="showTab(2)">⚡ Apps</button>
+    <button id="nb3" onclick="showTab(3)">📡 PC Link</button>
   </div>
 
   <div id="okModal" class="modal">
@@ -85,62 +139,149 @@
 
 <script>
 let ws = null;
+let notes = JSON.parse(localStorage.getItem('penther_ios_notes') || '[]');
+
+function showTab(i){
+  document.querySelectorAll('.tab').forEach((el,idx)=>el.classList.toggle('active', idx===i));
+  document.querySelectorAll('.nav button').forEach((el,idx)=>el.classList.toggle('active', idx===i));
+  if(i===1) renderNotes();
+}
+
 function addMsg(txt, isU){
   const b = document.getElementById('chatBox');
   const d = document.createElement('div');
   d.className = 'msg ' + (isU ? 'u' : 'a');
-  d.textContent = txt;
+  if(!isU){
+    const t = document.createElement('div');
+    t.className = 'tag'; t.textContent = 'PENTHER AI';
+    d.appendChild(t);
+  }
+  const s = document.createElement('div');
+  s.textContent = txt;
+  d.appendChild(s);
   b.appendChild(d);
   b.scrollTop = b.scrollHeight;
+  if(!isU && window.speechSynthesis){
+    try{ const u = new SpeechSynthesisUtterance(txt); u.lang='en-IN'; speechSynthesis.speak(u); }catch(e){}
+  }
 }
-function connectWs(){
-  const pin = document.getElementById('pinInput').value.trim();
-  if(!pin){ addMsg('કૃપા કરીને 6-digit Auth PIN નાખો.', false); return; }
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => {
-    ws.send(JSON.stringify({ type:'auth_handshake', device_id:'iphone_pwa', device_name:'PENTHER iPhone', device_token: localStorage.getItem('penther_ios_tok')||'', pin }));
-  };
-  ws.onmessage = (ev) => {
-    const d = JSON.parse(ev.data);
-    if(d.type === 'auth_success'){
-      if(d.device_token) localStorage.setItem('penther_ios_tok', d.device_token);
-      const sb = document.getElementById('statusBadge');
-      sb.textContent = 'AUTHENTICATED'; sb.className = 'badge ok';
-      document.getElementById('okModal').classList.add('show');
-    } else if(d.type === 'auth_error'){
-      addMsg('❌ ' + (d.message || 'Invalid PIN'), false);
-    } else if(d.type === 'pc_telemetry'){
-      document.getElementById('cpuV').textContent = Math.round(d.cpu||0) + '%';
-      document.getElementById('ramV').textContent = Math.round(d.ram||0) + '%';
-      document.getElementById('gpuV').textContent = Math.round(d.gpu||0) + '%';
-    } else if(d.reply || d.message){
-      addMsg(d.reply || d.message, false);
-    }
-  };
-  ws.onerror = () => addMsg('❌ Connection error. Check Wi-Fi & Port 8083.', false);
+
+function openIphoneApp(name, query=''){
+  const q = encodeURIComponent(query);
+  if(name==='whatsapp'){ location.href = query ? `https://wa.me/?text=${q}` : 'whatsapp://'; return 'iPhone માં WhatsApp ખોલું છું.'; }
+  if(name==='youtube'){ window.open(query ? `https://m.youtube.com/results?search_query=${q}` : 'https://m.youtube.com', '_blank'); return 'YouTube ખોલ્યું.'; }
+  if(name==='maps'){ window.open(`https://maps.apple.com/?q=${q || 'near me'}`, '_blank'); return 'Maps રસ્તો ખોલ્યો.'; }
+  if(name==='google'){ window.open(`https://www.google.com/search?q=${q || 'today news'}`, '_blank'); return 'Google ખોલ્યું.'; }
+  if(name==='phone'){ location.href = 'tel:'; return 'Phone Dialer ખોલ્યો.'; }
+  if(name==='translate'){ window.open('https://translate.google.com/?sl=auto&tl=gu', '_blank'); return 'Google Translate ખોલ્યું.'; }
+  if(name==='news'){ window.open('https://www.google.com/search?q=Gujarat+latest+news', '_blank'); return 'આજના ગુજરાત સમાચાર ખોલ્યા.'; }
+  return 'Done.';
 }
-function sendCmd(){
+
+function sendMobileCmd(){
   const inp = document.getElementById('cmdInput');
+  const raw = inp.value.trim(); if(!raw) return;
+  inp.value = ''; addMsg(raw, true);
+  const low = raw.toLowerCase();
+
+  if(/^(hey|hi|hello|હાય|હેલો|બોલો|કેમ છો)/.test(low)){
+    addMsg('બોલો Parth! કેમ છો? આજે હું તમારી શું મદદ કરી શકું?', false); return;
+  }
+  if(low.includes('whatsapp') || low.includes('વોટ્સએપ')){
+    addMsg(openIphoneApp('whatsapp'), false); return;
+  }
+  if(low.includes('youtube') || low.includes('યુટ્યુબ') || low.includes('git') || low.includes('song') || low.includes('ગીત')){
+    const q = raw.replace(/open|play|youtube|song|git|vagad|chala|ખોલ|વગાડ/gi,'').trim();
+    addMsg(openIphoneApp('youtube', q), false); return;
+  }
+  if(low.includes('map') || low.includes('navigate') || low.includes('rasto') || low.includes('રસ્તો')){
+    const q = raw.replace(/navigate|to|maps|rasto|batav|રસ્તો|બતાવ/gi,'').trim();
+    addMsg(openIphoneApp('maps', q), false); return;
+  }
+  if(low.includes('note') || low.includes('task') || low.includes('યાદ') || low.includes('નોટ')){
+    notes.unshift({text: raw, time: new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})});
+    localStorage.setItem('penther_ios_notes', JSON.stringify(notes));
+    addMsg('મેં તમારી નોટ iPhone માં સેવ કરી લીધી છે!', false); return;
+  }
+  // Expense / Math calculation ("500 petrol ane 200 nasto")
+  const nums = raw.match(/\d+(\.\d+)?/g);
+  if(nums && nums.length >= 2 && (low.includes('+') || low.includes('ane') || low.includes('અને') || low.includes('hisab') || low.includes('હિસાબ') || low.includes('total'))){
+    const sum = nums.map(Number).reduce((a,b)=>a+b, 0);
+    notes.unshift({text: `${raw} = ₹${sum}`, time: new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})});
+    localStorage.setItem('penther_ios_notes', JSON.stringify(notes));
+    addMsg(`કુલ હિસાબ: ₹${sum} (નોટમાં સેવ કરી દીધો છે).`, false); return;
+  }
+  if(low.includes('percent') || low.includes('%')){
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(?:of)?\s*(\d+(?:\.\d+)?)/i);
+    if(m){ addMsg(`જવાબ: ${(Number(m[1])*Number(m[2])/100)}`, false); return; }
+  }
+  if(low.includes('search') || low.includes('શોધ') || low.includes('samachar') || low.includes('સમાચાર') || low.includes('weather')){
+    const q = raw.replace(/search|google|par|શોધ/gi,'').trim() || raw;
+    addMsg(openIphoneApp('google', q), false); return;
+  }
+  if(low.includes('time') || low.includes('સમય')){
+    addMsg('અત્યારનો સમય: ' + new Date().toLocaleTimeString(), false); return;
+  }
+  addMsg('વિચારું છું...', false);
+  fetch('/api/ios/ask', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text: raw})
+  }).then(r => r.json()).then(d => {
+    const box = document.getElementById('chatBox');
+    if(box.lastElementChild && box.lastElementChild.textContent.includes('વિચારું છું...')) box.lastElementChild.remove();
+    addMsg(d.reply || `સમજાયું Parth! "${raw}" માટે Google પર શોધી આપું છું.`, false);
+  }).catch(() => {
+    addMsg(`સમજાયું Parth! "${raw}" માટે Google પર શોધી આપું છું.`, false);
+    openIphoneApp('google', raw);
+  });
+}
+
+function addNote(){
+  const inp = document.getElementById('noteInput');
   const t = inp.value.trim(); if(!t) return;
-  inp.value = ''; addMsg(t, true);
-  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:t})); }
-  else { addMsg('પહેલા Connect કરો.', false); }
+  inp.value = '';
+  notes.unshift({text:t, time: new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})});
+  localStorage.setItem('penther_ios_notes', JSON.stringify(notes));
+  renderNotes();
 }
-function quickApp(name){
-  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:'open_app', params:{app:name}})); addMsg('Opening ' + name, true); }
-  else addMsg('પહેલા Connect કરો.', false);
+function delNote(idx){
+  notes.splice(idx,1);
+  localStorage.setItem('penther_ios_notes', JSON.stringify(notes));
+  renderNotes();
 }
-function sendAction(act){
-  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:act})); addMsg('Sent: ' + act, true); }
-  else addMsg('પહેલા Connect કરો.', false);
+function renderNotes(){
+  const el = document.getElementById('notesList');
+  if(!notes.length){ el.innerHTML = '<div class="card" style="color:var(--muted);text-align:center;">કોઈ નોટ નથી.</div>'; return; }
+  el.innerHTML = notes.map((n,i)=>`<div class="item"><span>${n.text} <small style="color:var(--muted)">(${n.time})</small></span><button class="sec" onclick="delNote(${i})">✕</button></div>`).join('');
 }
+
 function startVoice(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if(!SR){ addMsg('iPhone Safari માં કીબોર્ડ પરનું 🎙 Mic બટન વાપરીને બોલો.', false); return; }
+  if(!SR){ document.getElementById('cmdInput').focus(); addMsg('iPhone કીબોર્ડ પરનું 🎙 Mic બટન દબાવીને બોલો!', false); return; }
   const r = new SR(); r.lang = 'en-IN';
-  r.onresult = (e) => { document.getElementById('cmdInput').value = e.results[0][0].transcript; sendCmd(); };
+  r.onresult = (e) => { document.getElementById('cmdInput').value = e.results[0][0].transcript; sendMobileCmd(); };
   r.start();
+}
+
+function connectWs(){
+  const pin = document.getElementById('pinInput').value.trim();
+  if(!pin) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => ws.send(JSON.stringify({type:'auth_handshake', device_id:'iphone_pwa', device_name:'PENTHER iPhone', device_token:localStorage.getItem('penther_ios_tok')||'', pin}));
+  ws.onmessage = (ev) => {
+    const d = JSON.parse(ev.data);
+    if(d.type==='auth_success'){
+      if(d.device_token) localStorage.setItem('penther_ios_tok', d.device_token);
+      document.getElementById('pcState').textContent = 'PC Bridge: AUTHENTICATED';
+      document.getElementById('okModal').classList.add('show');
+    }
+  };
+}
+function pcAction(cmd, params){
+  if(ws && ws.readyState===1) ws.send(JSON.stringify({type:'command', command:cmd, params}));
+  else alert('પહેલા PC Link ટેબમાં Connect કરો.');
 }
 </script>
 </body>
