@@ -500,18 +500,59 @@ class WindowsControlService:
             return f"'{target}' PC એપ ન મળી, એટલે Chrome માં સર્ચ ખોલ્યું."
 
     @classmethod
+    def _find_real_whatsapp_window(cls) -> str | None:
+        """Find real WhatsApp Desktop or Chrome WhatsApp Web window (never Google Search tabs)."""
+        if not _user32:
+            return None
+        matches: list[tuple[int, str, str]] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def _enum_cb(hwnd, _lparam):
+            if not _user32.IsWindowVisible(hwnd):
+                return True
+            length = _user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            _user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value
+            tl = title.lower()
+            if "google search" in tl or "search?q=" in tl:
+                return True
+            pid = wintypes.DWORD()
+            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            proc_name = ""
+            try:
+                proc_name = psutil.Process(pid.value).name().lower()
+            except Exception:
+                pass
+            if "whatsapp" in proc_name or ("whatsapp" in tl and ("chrome" in proc_name or "msedge" in proc_name or tl.strip() == "whatsapp")):
+                matches.append((hwnd, title, proc_name))
+            return True
+
+        _user32.EnumWindows(_enum_cb, 0)
+        if not matches:
+            return None
+        # Prefer native WhatsApp Desktop over browser tab
+        matches.sort(key=lambda x: (0 if "whatsapp" in x[2] else 1))
+        hwnd, title, _ = matches[0]
+        _user32.ShowWindow(hwnd, 9)
+        _user32.SetForegroundWindow(hwnd)
+        return title
+
+    @classmethod
     def open_whatsapp_chat(cls, contact_name: str) -> str:
-        """Focus WhatsApp (Desktop or Chrome tab), search contact_name, and open the chat."""
+        """Focus real WhatsApp (Desktop or Chrome tab), search contact_name, and open the chat."""
         import time
 
         name = (contact_name or "").strip()
         if not name:
             return cls.launch_pc_app("whatsapp")
 
-        focused = cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
+        focused = cls._find_real_whatsapp_window()
         if not focused:
-            # Check if Chrome is running with WhatsApp in a background tab via Ctrl+Shift+A
-            if cls.focus_window_by_keyword("", "chrome"):
+            # Check if Chrome is open with WhatsApp Web in a background tab
+            if cls.focus_window_by_keyword("Google Chrome", "chrome"):
                 try:
                     import pyautogui
                     time.sleep(0.35)
@@ -522,14 +563,15 @@ class WindowsControlService:
                     pyautogui.press("enter")
                     time.sleep(0.6)
                     info_now = cls.get_foreground_window_info()
-                    if "whatsapp" in (info_now.get("title") or "").lower():
+                    tl = (info_now.get("title") or "").lower()
+                    if "whatsapp" in tl and "google search" not in tl:
                         focused = info_now.get("title")
                 except Exception:
                     pass
         if not focused:
             cls.launch_pc_app("whatsapp")
-            time.sleep(2.4)
-            cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
+            time.sleep(2.6)
+            focused = cls._find_real_whatsapp_window()
         else:
             time.sleep(0.5)
 
