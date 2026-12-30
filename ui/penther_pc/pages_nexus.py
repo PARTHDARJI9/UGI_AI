@@ -179,6 +179,10 @@ class PentherNexusPage(QWidget):
         self._build_ui()
         QTimer.singleShot(400, self.refresh_world_feed)
 
+    def apply_theme(self):
+        """Called by PentherPcWindow._apply_theme_all() when theme changes."""
+        pass
+
     def _card(self) -> QFrame:
         f = QFrame()
         f.setStyleSheet(
