@@ -10,6 +10,7 @@ import 'package:ugi_mobile/agents/vision_agent.dart';
 import 'package:ugi_mobile/core/constants/ugi_constants.dart';
 import 'package:ugi_mobile/services/device_control_service.dart';
 import 'package:ugi_mobile/services/pc_connection_service.dart';
+import 'package:ugi_mobile/services/security_service.dart';
 import 'package:ugi_mobile/services/vision_service.dart';
 import 'package:ugi_mobile/services/voice_service.dart';
 
@@ -643,9 +644,11 @@ void main() {
         expect(lang.nativeLabel, isNotEmpty);
       }
     });
-    test('100. UgiConstants default PIN & appVersion present', () {
-      expect(UgiConstants.defaultPin, '0000');
-      expect(UgiConstants.appVersion, isNotEmpty);
+    test('100. No default 0000 PIN & weak PINs rejected', () {
+      expect(UgiConstants.minPinLength, greaterThanOrEqualTo(4));
+      expect(SecurityService().isWeakPin('0000'), isTrue);
+      expect(SecurityService().isWeakPin('1234'), isTrue);
+      expect(SecurityService().isWeakPin('7391'), isFalse);
     });
   });
 }

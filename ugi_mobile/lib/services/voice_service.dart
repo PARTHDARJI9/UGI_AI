@@ -63,7 +63,7 @@ class VoiceService {
           _isWakeListening = false;
           _updateState(VoiceState.idle);
           if (_wakeWordEnabled && !_manualListeningActive) {
-            Future.delayed(const Duration(milliseconds: 900), () {
+            Future.delayed(const Duration(milliseconds: 300), () {
               if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
                 _startWakeCycle();
               }
@@ -77,7 +77,7 @@ class VoiceService {
               _updateState(VoiceState.idle);
             }
             if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
-              Future.delayed(const Duration(milliseconds: 600), () {
+              Future.delayed(const Duration(milliseconds: 150), () {
                 if (_wakeWordEnabled && !_manualListeningActive && _state == VoiceState.idle) {
                   _startWakeCycle();
                 }
@@ -152,19 +152,27 @@ class VoiceService {
     final lower = text.toLowerCase().trim();
     return lower.contains('hey penther') ||
         lower.contains('hey panther') ||
+        lower.contains('hey panthar') ||
+        lower.contains('hey panter') ||
         lower.contains('hey pentar') ||
         lower.contains('hey penter') ||
+        lower.contains('hey pentha') ||
         lower.contains('hey painter') ||
         lower.contains('hey banther') ||
+        lower.contains('hey panda') ||
+        lower.contains('he panther') ||
+        lower.contains('he penther') ||
         lower.contains('a panther') ||
         lower.contains('ok penther') ||
         lower.contains('ok panther') ||
         lower == 'penther' ||
         lower == 'panther' ||
+        lower == 'panthar' ||
         lower.contains('હે પેન્થર') ||
         lower.contains('હેય પેન્થર') ||
         lower.contains('હે પેંથર') ||
-        lower.contains('પેન્થર');
+        lower.contains('પેન્થર') ||
+        lower.contains('પેંથર');
   }
 
   Future<void> setWakeWordEnabled(bool enabled) async {
@@ -208,8 +216,8 @@ class VoiceService {
       if (_speech.isListening) await _speech.stop();
       await _speech.listen(
         localeId: 'en_IN',
-        listenFor: const Duration(seconds: 20),
-        pauseFor: const Duration(seconds: 3),
+        listenFor: const Duration(seconds: 60),
+        pauseFor: const Duration(seconds: 5),
         onResult: (result) async {
           if (!_wakeWordEnabled || !_isWakeListening) return;
           if (isWakeWord(result.recognizedWords)) {

@@ -254,27 +254,41 @@ class _VaultLockScreenState extends State<VaultLockScreen> with TickerProviderSt
   }
 
   Future<void> _fallbackPin() async {
-    if (_isLockedOut) return;
+    if (_isLockedOut || SecurityService().isLockedOut) return;
+    final hasPin = await SecurityService().hasMasterPin();
+    if (!mounted) return;
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: UgiTheme.surface,
-        title: Text('MASTER PIN FALLBACK', style: UgiTheme.headingStyle(size: 13)),
+        title: Text(
+          hasPin ? 'MASTER PIN FALLBACK' : 'SETUP MASTER PIN',
+          style: UgiTheme.headingStyle(size: 13),
+        ),
         content: TextField(
           controller: ctrl,
           obscureText: true,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(hintText: 'Enter Master PIN'),
+          decoration: InputDecoration(
+            hintText: hasPin ? 'Enter Master PIN' : 'Create 4+ Digit PIN (Not 0000)',
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
           TextButton(
             onPressed: () async {
-              final valid = await SecurityService().verifyPin(ctrl.text.trim());
+              final pin = ctrl.text.trim();
+              if (!hasPin) {
+                if (SecurityService().isWeakPin(pin)) return;
+                await SecurityService().setMasterPin(pin);
+                if (ctx.mounted) Navigator.pop(ctx, true);
+                return;
+              }
+              final valid = await SecurityService().verifyPin(pin);
               if (ctx.mounted) Navigator.pop(ctx, valid);
             },
-            child: const Text('VERIFY'),
+            child: Text(hasPin ? 'VERIFY' : 'SAVE PIN'),
           ),
         ],
       ),

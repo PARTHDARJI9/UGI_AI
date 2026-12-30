@@ -17,14 +17,56 @@ class PcControlScreen extends StatefulWidget {
 
 class _PcControlScreenState extends State<PcControlScreen> {
   final TextEditingController _hostCtrl = TextEditingController(text: '192.168.1.4');
-  final TextEditingController _portCtrl = TextEditingController(text: '8000');
-  final TextEditingController _pinCtrl = TextEditingController(text: '0000');
+  final TextEditingController _portCtrl = TextEditingController(text: '8083');
+  final TextEditingController _pinCtrl = TextEditingController();
   final TextEditingController _appLaunchCtrl = TextEditingController();
+  bool _hideIp = true;
+  bool _shownConnectedPopup = false;
   StreamSubscription<Uint8List>? _screenshotSub;
+  StreamSubscription<DesktopConnectionStatus>? _statusSub;
 
   @override
   void initState() {
     super.initState();
+    _statusSub = PcConnectionService().statusStream.listen((status) {
+      if (!mounted) return;
+      if (status == DesktopConnectionStatus.authenticated && !_shownConnectedPopup) {
+        _shownConnectedPopup = true;
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: UgiTheme.surface,
+            title: Row(
+              children: const [
+                Icon(Icons.check_circle_rounded, color: UgiTheme.emerald, size: 22),
+                SizedBox(width: 8),
+                Text('CONNECTION SUCCESSFUL', style: TextStyle(color: UgiTheme.emerald, fontSize: 15)),
+              ],
+            ),
+            content: const Text(
+              'તમારો ફોન PC સાથે સુરક્ષિત રીતે કનેક્ટ થઈ ગયો છે!',
+              style: TextStyle(color: UgiTheme.textPrimary, fontSize: 13.5),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      } else if (status == DesktopConnectionStatus.disconnected) {
+        _shownConnectedPopup = false;
+      } else if (status == DesktopConnectionStatus.error) {
+        _shownConnectedPopup = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('કનેક્શન ન થયું — Port 8083, Wi-Fi અને 6-digit PIN ચકાસો.'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+    });
     _screenshotSub = PcConnectionService().screenshotStream.listen((bytes) {
       if (!mounted) return;
       showDialog(
@@ -48,6 +90,7 @@ class _PcControlScreenState extends State<PcControlScreen> {
 
   @override
   void dispose() {
+    _statusSub?.cancel();
     _screenshotSub?.cancel();
     _hostCtrl.dispose();
     _portCtrl.dispose();
@@ -125,26 +168,22 @@ class _PcControlScreenState extends State<PcControlScreen> {
                   Row(
                     children: [
                       Expanded(
-                        flex: 5,
+                        flex: 4,
                         child: TextField(
                           controller: _hostCtrl,
+                          obscureText: _hideIp,
                           style: const TextStyle(fontSize: 13),
-                          decoration: const InputDecoration(
-                            labelText: 'Desktop IP',
-                            hintText: '192.168.x.x',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: _portCtrl,
-                          keyboardType: TextInputType.number,
-                          style: const TextStyle(fontSize: 13),
-                          decoration: const InputDecoration(
-                            labelText: 'Port',
-                            hintText: '8082',
+                          decoration: InputDecoration(
+                            labelText: 'PC IP (Hidden)',
+                            hintText: 'Protected',
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _hideIp ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                size: 17,
+                                color: UgiTheme.cyan,
+                              ),
+                              onPressed: () => setState(() => _hideIp = !_hideIp),
+                            ),
                           ),
                         ),
                       ),
@@ -152,17 +191,35 @@ class _PcControlScreenState extends State<PcControlScreen> {
                       Expanded(
                         flex: 2,
                         child: TextField(
+                          controller: _portCtrl,
+                          keyboardType: TextInputType.number,
+                          style: const TextStyle(fontSize: 13),
+                          decoration: const InputDecoration(
+                            labelText: 'Port',
+                            hintText: '8083',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 4,
+                        child: TextField(
                           controller: _pinCtrl,
                           obscureText: true,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(fontSize: 13),
                           decoration: const InputDecoration(
-                            labelText: 'PIN',
-                            hintText: '0000',
+                            labelText: 'Auth PIN',
+                            hintText: '6-digit code',
                           ),
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Google Authenticator નો 6-આંકડાનો કોડ PIN માં નાખો (Port: 8083).',
+                    style: TextStyle(fontSize: 11, color: UgiTheme.textMuted),
                   ),
                   const SizedBox(height: 14),
                   Row(
@@ -175,7 +232,7 @@ class _PcControlScreenState extends State<PcControlScreen> {
                           onPressed: () {
                             PcConnectionService().configure(
                               host: _hostCtrl.text.trim(),
-                              port: int.tryParse(_portCtrl.text.trim()) ?? 8082,
+                              port: int.tryParse(_portCtrl.text.trim()) ?? 8083,
                               pin: _pinCtrl.text.trim(),
                             );
                             PcConnectionService().connect();

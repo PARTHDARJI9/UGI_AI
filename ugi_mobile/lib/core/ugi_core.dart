@@ -18,6 +18,7 @@ import '../services/device_intelligence_service.dart';
 import '../services/pc_connection_service.dart';
 import '../services/security_service.dart';
 import '../services/automation_service.dart';
+import '../services/dynamic_island_service.dart';
 import '../services/device_control_service.dart';
 import '../services/proactive_assistant_service.dart';
 
@@ -129,6 +130,46 @@ class UgiCore {
     _conversationStreamController.add(_conversationHistory);
 
     VoiceService().setThinking();
+
+    final lowerInput = input.toLowerCase();
+    final isScreenQuery = (lowerInput.contains('screen') || lowerInput.contains('સ્ક્રીન')) &&
+        (lowerInput.contains('samj') ||
+            lowerInput.contains('what') ||
+            lowerInput.contains('explain') ||
+            lowerInput.contains('guide') ||
+            lowerInput.contains('read') ||
+            lowerInput.contains('su che') ||
+            lowerInput.contains('સમજ') ||
+            lowerInput.contains('શું છે') ||
+            lowerInput.contains('વાંચ'));
+    if (isScreenQuery) {
+      final ctx = await DynamicIslandBridge().getCurrentScreenContext();
+      final enabled = ctx['enabled'] == true;
+      final reply = enabled
+          ? (ctx['guidance'] as String? ?? 'હાલની સ્ક્રીન પર માહિતી મળી.')
+          : 'Screen Understanding ચાલુ કરવા માટે ડેશબોર્ડ પર "SCREEN AI" બટન દબાવી Accessibility માં PENTHER Screen Understanding ચાલુ કરો.';
+      if (!enabled) {
+        await DynamicIslandBridge().openScreenReaderSettings();
+      }
+      final assistantMsg = AgentMessage(
+        id: 'ugi_${DateTime.now().millisecondsSinceEpoch}',
+        sender: MessageSender.ugi,
+        text: reply,
+        language: userLang,
+        routedAgent: SpecialistAgentType.vision,
+        thoughtStream: [
+          AgentThoughtStep(
+            agent: SpecialistAgentType.vision,
+            action: 'Screen Understanding',
+            details: enabled ? 'Analyzed active screen context' : 'Accessibility permission required',
+          ),
+        ],
+      );
+      _conversationHistory.add(assistantMsg);
+      _conversationStreamController.add(_conversationHistory);
+      await VoiceService().speak(reply, lang: userLang);
+      return assistantMsg;
+    }
 
     final langCode = userLang == AssistantLanguage.gujarati
         ? 'gu'

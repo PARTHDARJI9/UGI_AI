@@ -69,5 +69,6 @@ class UgiConstants {
   static const String appVersion = '2.0.0-PRO';
   static const String defaultDesktopWsUrl = 'ws://192.168.1.100:8000/ws';
   static const String defaultDesktopHttpUrl = 'http://192.168.1.100:8000';
-  static const String defaultPin = '0000';
+  static const int minPinLength = 4;
+  static const int maxPinAttempts = 5;
 }

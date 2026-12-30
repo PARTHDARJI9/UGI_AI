@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">PENTHER Screen Understanding reads visible text on your current screen only when you ask, so it can explain what is on screen and guide you. Password fields are never read.</string>
+</resources>

@@ -347,18 +347,25 @@ class _SecurityScreenState extends State<SecurityScreen> {
     );
   }
 
-  void _showEnterPinModal(ScaffoldMessengerState messenger) {
+  void _showEnterPinModal(ScaffoldMessengerState messenger) async {
+    final hasPin = await SecurityService().hasMasterPin();
+    if (!mounted) return;
     showDialog(
       context: context,
       builder: (dlgContext) {
         return AlertDialog(
           backgroundColor: UgiTheme.surface,
-          title: Text('Security PIN', style: GoogleFonts.orbitron(fontSize: 14, color: UgiTheme.cyan)),
+          title: Text(
+            hasPin ? 'Security PIN' : 'First-Time Secure PIN Setup',
+            style: GoogleFonts.orbitron(fontSize: 14, color: UgiTheme.cyan),
+          ),
           content: TextField(
             controller: _pinCtrl,
             obscureText: true,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Enter 4-Digit PIN'),
+            decoration: InputDecoration(
+              labelText: hasPin ? 'Enter Master PIN' : 'Create 4+ Digit PIN (Not 0000/1234)',
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(dlgContext).pop(), child: const Text('Cancel')),
@@ -366,18 +373,46 @@ class _SecurityScreenState extends State<SecurityScreen> {
               onPressed: () async {
                 final pin = _pinCtrl.text.trim();
                 _pinCtrl.clear();
-                Navigator.of(dlgContext).pop();
+                if (!hasPin) {
+                  if (SecurityService().isWeakPin(pin)) {
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Choose a stronger 4+ digit PIN (not 0000 or 1234).')),
+                    );
+                    return;
+                  }
+                  await SecurityService().setMasterPin(pin);
+                  if (dlgContext.mounted) Navigator.of(dlgContext).pop();
+                  if (!mounted) return;
+                  setState(() {});
+                  messenger.showSnackBar(const SnackBar(content: Text('Master PIN configured securely!')));
+                  return;
+                }
 
+                Navigator.of(dlgContext).pop();
+                if (SecurityService().isLockedOut) {
+                  messenger.showSnackBar(
+                    SnackBar(content: Text('Locked out for ${SecurityService().lockoutRemainingSeconds}s.')),
+                  );
+                  return;
+                }
                 final ok = await SecurityService().verifyPin(pin);
                 if (!mounted) return;
                 setState(() {});
                 if (ok) {
                   messenger.showSnackBar(const SnackBar(content: Text('PIN verified successfully!')));
                 } else {
-                  messenger.showSnackBar(const SnackBar(content: Text('Incorrect PIN!')));
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        SecurityService().isLockedOut
+                            ? 'Too many failed attempts! Locked for 60s.'
+                            : 'Incorrect PIN!',
+                      ),
+                    ),
+                  );
                 }
               },
-              child: const Text('Verify'),
+              child: Text(hasPin ? 'Verify' : 'Save PIN'),
             ),
           ],
         );

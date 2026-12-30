@@ -178,6 +178,65 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         startService(intent)
                         result.success(true)
                     }
+                    "showFloatingAvatar" -> {
+                        if (Settings.canDrawOverlays(this)) {
+                            val intent = Intent(this, DynamicIslandService::class.java).apply {
+                                action = DynamicIslandService.ACTION_SHOW_FLOATING_AVATAR
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "hideFloatingAvatar" -> {
+                        val intent = Intent(this, DynamicIslandService::class.java).apply {
+                            action = DynamicIslandService.ACTION_HIDE_FLOATING_AVATAR
+                        }
+                        startService(intent)
+                        result.success(true)
+                    }
+                    "isScreenReaderEnabled" -> {
+                        result.success(PentherAccessibilityService.isEnabled(this))
+                    }
+                    "openScreenReaderSettings" -> {
+                        PentherAccessibilityService.openSettings(this)
+                        result.success(true)
+                    }
+                    "getCurrentScreenContext" -> {
+                        result.success(PentherAccessibilityService.analyzeCurrentScreen(this))
+                    }
+                    "inspectFormFields" -> {
+                        result.success(PentherAccessibilityService.inspectFormFields(this))
+                    }
+                    "fillFormField" -> {
+                        val hint = call.argument<String>("fieldHint")
+                        val value = call.argument<String>("value") ?: ""
+                        result.success(PentherAccessibilityService.fillFormField(this, hint, value))
+                    }
+                    "clickScreenButton" -> {
+                        val btn = call.argument<String>("buttonText") ?: ""
+                        result.success(PentherAccessibilityService.clickButtonByText(this, btn))
+                    }
+                    "showSmartNotification" -> {
+                        val title = call.argument<String>("title") ?: "PENTHER AI"
+                        val message = call.argument<String>("message") ?: ""
+                        if (Settings.canDrawOverlays(this) && message.isNotBlank()) {
+                            val intent = Intent(this, DynamicIslandService::class.java).apply {
+                                action = DynamicIslandService.ACTION_SMART_NOTIFY
+                                putExtra(DynamicIslandService.EXTRA_TITLE, title)
+                                putExtra(DynamicIslandService.EXTRA_MESSAGE, message)
+                            }
+                            startService(intent)
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
                     "prepareBackgroundWake" -> {
                         val intent = Intent(this, DynamicIslandService::class.java).apply {
                             action = DynamicIslandService.ACTION_PREPARE_WAKE
@@ -216,12 +275,18 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                                 DynamicIslandService.ACTION_STOP
                             }
                         }
-                        if (keepWake && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(intent)
+                        if (keepWake) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                startForegroundService(intent)
+                            } else {
+                                startService(intent)
+                            }
+                            // Hide UI while keeping FGS microphone eligibility alive on Android 14/15
+                            moveTaskToBack(true)
                         } else {
                             startService(intent)
+                            finishAndRemoveTask()
                         }
-                        finishAndRemoveTask()
                         result.success(true)
                     }
                     else -> result.notImplemented()

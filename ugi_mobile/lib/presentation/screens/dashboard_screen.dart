@@ -43,6 +43,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   int _bottomNavIndex = 0;
   bool _hasOverlayPerm = true;
+  bool _hasScreenReaderPerm = false;
   bool _holdListening = false;
   String _holdTranscript = '';
   StreamSubscription<void>? _shakeSub;
@@ -92,8 +93,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _checkOverlayPermission() async {
     final granted = await DynamicIslandBridge().hasOverlayPermission();
+    final screenGranted = await DynamicIslandBridge().isScreenReaderEnabled();
     if (mounted) {
-      setState(() => _hasOverlayPerm = granted);
+      setState(() {
+        _hasOverlayPerm = granted;
+        _hasScreenReaderPerm = screenGranted;
+      });
     }
   }
 
@@ -228,19 +233,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _confirmPowerOff() async {
-    final confirm = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: UgiTheme.surface,
         title: Text('POWER OFF PENTHER?', style: UgiTheme.headingStyle(size: 14, color: UgiTheme.rose)),
         content: Text(
-          'This stops the microphone, background Dynamic Island, and all services to save battery and keep your phone secure.',
+          '• Standby Mode: એપ બંધ થશે, પણ "Hey Panther" બોલવાથી તરત જાગશે.\n'
+          '• Full Power Off: માઇક્રોફોન અને બધી સેવાઓ 100% બંધ થશે.',
           style: UgiTheme.monoStyle(size: 11.5, color: UgiTheme.textSecondary),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, 'cancel'),
             child: const Text('CANCEL'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: UgiTheme.cyan.withValues(alpha: 0.2),
+              foregroundColor: UgiTheme.cyan,
+              side: const BorderSide(color: UgiTheme.cyan),
+            ),
+            onPressed: () => Navigator.pop(ctx, 'standby'),
+            child: const Text('STANDBY (HEY PENTHER)'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -248,14 +263,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               foregroundColor: UgiTheme.rose,
               side: const BorderSide(color: UgiTheme.rose),
             ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('POWER OFF'),
+            onPressed: () => Navigator.pop(ctx, 'full'),
+            child: const Text('FULL OFF'),
           ),
         ],
       ),
     );
-    if (confirm == true) {
-      await DynamicIslandBridge().powerOffApp();
+    if (choice == 'standby') {
+      await DynamicIslandBridge().powerOffApp(keepWake: true);
+    } else if (choice == 'full') {
+      await DynamicIslandBridge().powerOffApp(keepWake: false);
     }
   }
 
@@ -478,9 +495,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 10),
             ],
 
-            // TOP: Wake-Word Toggle + Avatar Mode Toggle + Orbiting Multi-Ring Radial Dial
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // TOP: Wake-Word Toggle + Floating AI Avatar Toggle + Avatar Mode Toggle
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runSpacing: 6,
+              spacing: 6,
               children: [
                 InkWell(
                   onTap: () async {
@@ -524,6 +543,153 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: UgiTheme.monoStyle(
                             size: 10,
                             color: VoiceService().wakeWordEnabled ? UgiTheme.emerald : UgiTheme.textMuted,
+                            weight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    final next = !DynamicIslandBridge().floatingAvatarEnabled;
+                    final ok = await DynamicIslandBridge().setFloatingAvatarEnabled(next);
+                    if (mounted) setState(() {});
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            !ok && next
+                                ? 'પેહલા "Appear on top" પરમિશન ચાલુ કરો!'
+                                : (DynamicIslandBridge().floatingAvatarEnabled
+                                    ? 'Floating AI Avatar ON — દરેક એપ ઉપર દેખાશે (Tap = Voice, Hold = Menu)'
+                                    : 'Floating AI Avatar OFF'),
+                          ),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: UgiTheme.surface,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: DynamicIslandBridge().floatingAvatarEnabled
+                            ? UgiTheme.cyan
+                            : UgiTheme.surfaceBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.face_retouching_natural_rounded,
+                          size: 13,
+                          color: DynamicIslandBridge().floatingAvatarEnabled
+                              ? UgiTheme.cyan
+                              : UgiTheme.textMuted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          DynamicIslandBridge().floatingAvatarEnabled
+                              ? 'AI AVATAR: ON'
+                              : 'AI AVATAR: OFF',
+                          style: UgiTheme.monoStyle(
+                            size: 10,
+                            color: DynamicIslandBridge().floatingAvatarEnabled
+                                ? UgiTheme.cyan
+                                : UgiTheme.textMuted,
+                            weight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    await DynamicIslandBridge().openScreenReaderSettings();
+                    await Future.delayed(const Duration(seconds: 1));
+                    _checkOverlayPermission();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: UgiTheme.surface,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: _hasScreenReaderPerm ? UgiTheme.emerald : UgiTheme.surfaceBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.visibility_outlined,
+                          size: 13,
+                          color: _hasScreenReaderPerm ? UgiTheme.emerald : UgiTheme.textMuted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _hasScreenReaderPerm ? 'SCREEN AI: ON' : 'SCREEN AI: OFF',
+                          style: UgiTheme.monoStyle(
+                            size: 10,
+                            color: _hasScreenReaderPerm ? UgiTheme.emerald : UgiTheme.textMuted,
+                            weight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () async {
+                    HapticFeedback.selectionClick();
+                    final next = !DynamicIslandBridge().smartNotificationsEnabled;
+                    await DynamicIslandBridge().setSmartNotificationsEnabled(next);
+                    if (mounted) setState(() {});
+                    if (next) {
+                      await DynamicIslandBridge().showSmartNotification(
+                        title: 'PENTHER • SMART NOTIFY',
+                        message: 'કામ દરમિયાન નાની AI માહિતી હવે સ્ક્રીન પર મળશે.',
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: UgiTheme.surface,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: DynamicIslandBridge().smartNotificationsEnabled
+                            ? UgiTheme.cyan
+                            : UgiTheme.surfaceBorder,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.notifications_active_outlined,
+                          size: 13,
+                          color: DynamicIslandBridge().smartNotificationsEnabled
+                              ? UgiTheme.cyan
+                              : UgiTheme.textMuted,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          DynamicIslandBridge().smartNotificationsEnabled
+                              ? 'SMART NOTIFY: ON'
+                              : 'SMART NOTIFY: OFF',
+                          style: UgiTheme.monoStyle(
+                            size: 10,
+                            color: DynamicIslandBridge().smartNotificationsEnabled
+                                ? UgiTheme.cyan
+                                : UgiTheme.textMuted,
                             weight: FontWeight.bold,
                           ),
                         ),

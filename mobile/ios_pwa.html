@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PENTHER" />
+  <link rel="apple-touch-icon" href="/ios/logo.png" />
+  <title>PENTHER iOS</title>
+  <style>
+    :root { --bg:#0B0F17; --card:#161E2E; --border:#243044; --pri:#38BDF8; --sec:#2563EB; --txt:#F8FAFC; --muted:#94A3B8; --ok:#10B981; --err:#EF4444; }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    body { margin:0; background:var(--bg); color:var(--txt); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom) 14px; }
+    .hdr { display:flex; align-items:center; justify-content:space-between; padding:14px 4px; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:18px; }
+    .brand img { width:34px; height:34px; border-radius:9px; }
+    .badge { font-size:11px; padding:4px 10px; border-radius:999px; background:#1E293B; color:var(--muted); font-weight:700; }
+    .badge.ok { background:rgba(16,185,129,.18); color:var(--ok); }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; margin-bottom:12px; }
+    input, button { font-size:15px; border-radius:12px; border:1px solid var(--border); padding:11px 13px; background:#0F172A; color:var(--txt); }
+    button { background:var(--sec); border:none; font-weight:700; cursor:pointer; }
+    button.sec { background:#1E293B; }
+    .row { display:flex; gap:8px; align-items:center; }
+    .row > input { flex:1; min-width:0; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .chat { max-height:240px; overflow-y:auto; display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+    .msg { padding:10px 12px; border-radius:14px; font-size:14px; line-height:1.4; max-width:88%; }
+    .msg.u { align-self:flex-end; background:var(--sec); }
+    .msg.a { align-self:flex-start; background:#111827; border:1px solid var(--border); }
+    .stats { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; text-align:center; }
+    .stat-v { font-size:18px; font-weight:800; color:var(--pri); }
+    .stat-l { font-size:11px; color:var(--muted); }
+    .modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; padding:20px; z-index:99; }
+    .modal.show { display:flex; }
+    .modal-box { background:var(--card); border:1px solid var(--ok); border-radius:18px; padding:20px; width:100%; max-width:340px; text-align:center; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="brand"><img src="/ios/logo.png" alt="PENTHER"/> PENTHER</div>
+    <div id="statusBadge" class="badge">DISCONNECTED</div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">PC Bridge (Port 8083 • Google Authenticator 6-digit PIN)</div>
+    <div class="row">
+      <input id="pinInput" type="password" inputmode="numeric" placeholder="6-digit Auth PIN" />
+      <button onclick="connectWs()">Connect</button>
+    </div>
+  </div>
+
+  <div class="card stats">
+    <div><div id="cpuV" class="stat-v">--%</div><div class="stat-l">CPU</div></div>
+    <div><div id="ramV" class="stat-v">--%</div><div class="stat-l">RAM</div></div>
+    <div><div id="gpuV" class="stat-v">--%</div><div class="stat-l">GPU</div></div>
+  </div>
+
+  <div class="card">
+    <div class="chat" id="chatBox">
+      <div class="msg a">નમસ્તે Parth! PENTHER iOS તૈયાર છે. 6-digit PIN થી કનેક્ટ કરીને PC કંટ્રોલ કે કમાન્ડ આપો.</div>
+    </div>
+    <div class="row">
+      <button class="sec" onclick="startVoice()">🎙</button>
+      <input id="cmdInput" placeholder="Open WhatsApp, Chrome, Screenshot..." onkeydown="if(event.key==='Enter')sendCmd()" />
+      <button onclick="sendCmd()">Send</button>
+    </div>
+  </div>
+
+  <div class="card grid">
+    <button class="sec" onclick="quickApp('whatsapp')">💬 WhatsApp</button>
+    <button class="sec" onclick="quickApp('chrome')">🌐 Chrome</button>
+    <button class="sec" onclick="sendAction('screenshot')">📸 Screenshot</button>
+    <button class="sec" onclick="sendAction('volume_up')">🔊 Volume +</button>
+  </div>
+
+  <div id="okModal" class="modal">
+    <div class="modal-box">
+      <div style="font-size:28px;margin-bottom:6px;">✅</div>
+      <div style="font-weight:800;color:var(--ok);margin-bottom:6px;">CONNECTION SUCCESSFUL</div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">iPhone હવે PENTHER PC સાથે કનેક્ટ થઈ ગયો છે!</div>
+      <button style="width:100%" onclick="document.getElementById('okModal').classList.remove('show')">OK</button>
+    </div>
+  </div>
+
+<script>
+let ws = null;
+function addMsg(txt, isU){
+  const b = document.getElementById('chatBox');
+  const d = document.createElement('div');
+  d.className = 'msg ' + (isU ? 'u' : 'a');
+  d.textContent = txt;
+  b.appendChild(d);
+  b.scrollTop = b.scrollHeight;
+}
+function connectWs(){
+  const pin = document.getElementById('pinInput').value.trim();
+  if(!pin){ addMsg('કૃપા કરીને 6-digit Auth PIN નાખો.', false); return; }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type:'auth_handshake', device_id:'iphone_pwa', device_name:'PENTHER iPhone', device_token: localStorage.getItem('penther_ios_tok')||'', pin }));
+  };
+  ws.onmessage = (ev) => {
+    const d = JSON.parse(ev.data);
+    if(d.type === 'auth_success'){
+      if(d.device_token) localStorage.setItem('penther_ios_tok', d.device_token);
+      const sb = document.getElementById('statusBadge');
+      sb.textContent = 'AUTHENTICATED'; sb.className = 'badge ok';
+      document.getElementById('okModal').classList.add('show');
+    } else if(d.type === 'auth_error'){
+      addMsg('❌ ' + (d.message || 'Invalid PIN'), false);
+    } else if(d.type === 'pc_telemetry'){
+      document.getElementById('cpuV').textContent = Math.round(d.cpu||0) + '%';
+      document.getElementById('ramV').textContent = Math.round(d.ram||0) + '%';
+      document.getElementById('gpuV').textContent = Math.round(d.gpu||0) + '%';
+    } else if(d.reply || d.message){
+      addMsg(d.reply || d.message, false);
+    }
+  };
+  ws.onerror = () => addMsg('❌ Connection error. Check Wi-Fi & Port 8083.', false);
+}
+function sendCmd(){
+  const inp = document.getElementById('cmdInput');
+  const t = inp.value.trim(); if(!t) return;
+  inp.value = ''; addMsg(t, true);
+  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:t})); }
+  else { addMsg('પહેલા Connect કરો.', false); }
+}
+function quickApp(name){
+  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:'open_app', params:{app:name}})); addMsg('Opening ' + name, true); }
+  else addMsg('પહેલા Connect કરો.', false);
+}
+function sendAction(act){
+  if(ws && ws.readyState === 1){ ws.send(JSON.stringify({type:'command', command:act})); addMsg('Sent: ' + act, true); }
+  else addMsg('પહેલા Connect કરો.', false);
+}
+function startVoice(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ addMsg('iPhone Safari માં કીબોર્ડ પરનું 🎙 Mic બટન વાપરીને બોલો.', false); return; }
+  const r = new SR(); r.lang = 'en-IN';
+  r.onresult = (e) => { document.getElementById('cmdInput').value = e.results[0][0].transcript; sendCmd(); };
+  r.start();
+}
+</script>
+</body>
+</html>

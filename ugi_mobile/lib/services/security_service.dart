@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
@@ -79,14 +82,39 @@ class SecurityService {
     }
   }
 
+  static const String _pinHashKey = 'ugi_pin_hash';
+  static const String _pinSaltKey = 'ugi_pin_salt';
+
+  Future<bool> hasMasterPin() async {
+    final h = await _secureStorage.read(key: _pinHashKey);
+    return h != null && h.isNotEmpty;
+  }
+
+  String _hashPin(String pin, String salt) {
+    final bytes = utf8.encode('$salt:$pin');
+    return sha256.convert(bytes).toString();
+  }
+
+  bool isWeakPin(String pin) {
+    if (pin.length < 4) return true;
+    const weak = {'0000', '1111', '1234', '4321', '9999', '2222', '5555'};
+    return weak.contains(pin);
+  }
+
   Future<bool> verifyPin(String enteredPin) async {
     if (isLockedOut) {
       logEvent('PIN Locked Out', 'Blocked attempt during ${lockoutRemainingSeconds}s lockout.', 'error');
       return false;
     }
 
-    final storedPin = await _secureStorage.read(key: 'ugi_pin') ?? '0000';
-    final isValid = enteredPin == storedPin;
+    final storedHash = await _secureStorage.read(key: _pinHashKey);
+    final storedSalt = await _secureStorage.read(key: _pinSaltKey);
+    if (storedHash == null || storedSalt == null) {
+      logEvent('PIN Not Configured', 'First-time secure PIN setup is required.', 'warning');
+      return false;
+    }
+
+    final isValid = _hashPin(enteredPin.trim(), storedSalt) == storedHash;
 
     if (isValid) {
       _isAuthenticated = true;
@@ -130,8 +158,20 @@ class SecurityService {
   }
 
   Future<void> setMasterPin(String newPin) async {
-    await _secureStorage.write(key: 'ugi_pin', value: newPin);
-    logEvent('PIN Updated', 'Master PIN configuration was securely renewed.', 'info');
+    final clean = newPin.trim();
+    if (isWeakPin(clean)) {
+      throw ArgumentError('PIN must be at least 4 digits and not a common weak PIN.');
+    }
+    final rng = Random.secure();
+    final saltBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final salt = base64Encode(saltBytes);
+    final hash = _hashPin(clean, salt);
+    await _secureStorage.write(key: _pinSaltKey, value: salt);
+    await _secureStorage.write(key: _pinHashKey, value: hash);
+    _isAuthenticated = true;
+    _failedPinAttempts = 0;
+    _lockoutUntil = null;
+    logEvent('PIN Updated', 'Master PIN was securely hashed and stored.', 'info');
   }
 
   Future<Map<String, PermissionStatus>> checkPermissions() async {

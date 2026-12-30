@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dynamic_island_service.dart';
 import 'task_reminder_service.dart';
 import 'device_intelligence_service.dart';
 
@@ -31,7 +32,15 @@ class ProactiveAssistantService {
   final List<ProactiveSuggestion> _currentSuggestions = [];
   List<ProactiveSuggestion> get currentSuggestions => List.unmodifiable(_currentSuggestions);
 
+  final Set<String> _notifiedKeys = {};
   Timer? _evaluatorTimer;
+
+  Future<void> notifyTaskProgress(String title, String message) async {
+    await DynamicIslandBridge().showSmartNotification(
+      title: title,
+      message: message,
+    );
+  }
 
   void initialize() {
     evaluateContext();
@@ -55,11 +64,18 @@ class ProactiveAssistantService {
           iconType: 'task',
         ),
       );
+      final taskKey = 'tasks_$pendingCount';
+      if (_notifiedKeys.add(taskKey)) {
+        await DynamicIslandBridge().showSmartNotification(
+          title: 'PENTHER • TASKS',
+          message: 'તમારી પાસે $pendingCount પેન્ડિંગ કાર્યો બાકી છે.',
+        );
+      }
     }
 
     // 2. Check battery telemetry
     final telemetry = DeviceIntelligenceService().currentTelemetry;
-    if (telemetry.batteryLevel < 20 && !telemetry.isCharging) {
+    if (telemetry.batteryLevel > 0 && telemetry.batteryLevel < 20 && !telemetry.isCharging) {
       suggestions.add(
         ProactiveSuggestion(
           id: 'sugg_battery',
@@ -69,6 +85,14 @@ class ProactiveAssistantService {
           iconType: 'battery',
         ),
       );
+      if (_notifiedKeys.add('battery_low')) {
+        await DynamicIslandBridge().showSmartNotification(
+          title: 'PENTHER • BATTERY',
+          message: 'બેટરી ${telemetry.batteryLevel}% છે — ચાર્જર જોડવાની સલાહ છે.',
+        );
+      }
+    } else if (telemetry.batteryLevel >= 25) {
+      _notifiedKeys.remove('battery_low');
     }
 
     // 3. Proactive Workspace status

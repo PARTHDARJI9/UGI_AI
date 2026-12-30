@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 enum DesktopConnectionStatus {
@@ -50,10 +52,13 @@ class PcConnectionService {
   DesktopConnectionStatus get status => _status;
 
   String _host = '192.168.1.4';
-  int _port = 8000;
-  String _pin = '0000';
+  int _port = 8083;
+  String _pin = '';
   bool _useTls = false;
   final String _deviceName = 'PENTHER Mobile Android';
+  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  String? _deviceId;
+  String? _deviceToken;
 
   DesktopSystemStatus _pcStatus = DesktopSystemStatus();
   DesktopSystemStatus get pcStatus => _pcStatus;
@@ -113,10 +118,39 @@ class PcConnectionService {
     }
   }
 
+  Future<String> _getOrCreateDeviceId() async {
+    if (_deviceId != null && _deviceId!.isNotEmpty) return _deviceId!;
+    try {
+      var id = await _secureStorage.read(key: 'penther_pc_device_id');
+      if (id == null || id.isEmpty) {
+        final rng = Random.secure();
+        final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+        id = 'dev_${base64UrlEncode(bytes)}';
+        await _secureStorage.write(key: 'penther_pc_device_id', value: id);
+      }
+      _deviceId = id;
+      _deviceToken ??= await _secureStorage.read(key: 'penther_pc_device_token');
+      return id;
+    } catch (_) {
+      _deviceId = 'dev_penther_mobile';
+      return _deviceId!;
+    }
+  }
+
+  Future<void> clearPairingToken() async {
+    _deviceToken = null;
+    try {
+      await _secureStorage.delete(key: 'penther_pc_device_token');
+    } catch (_) {}
+  }
+
   Future<void> _sendAuthHandshake() async {
+    final devId = await _getOrCreateDeviceId();
     final payload = {
       'type': 'auth_handshake',
+      'device_id': devId,
       'device_name': _deviceName,
+      'device_token': _deviceToken ?? '',
       'pin': _pin,
       'timestamp': DateTime.now().toIso8601String(),
     };
@@ -129,6 +163,11 @@ class PcConnectionService {
       final type = data['type'];
 
       if (type == 'auth_success') {
+        final tok = (data['device_token'] as String?)?.trim();
+        if (tok != null && tok.isNotEmpty) {
+          _deviceToken = tok;
+          _secureStorage.write(key: 'penther_pc_device_token', value: tok).catchError((_) {});
+        }
         _updateStatus(DesktopConnectionStatus.authenticated);
       } else if (type == 'auth_error') {
         _updateStatus(DesktopConnectionStatus.error);

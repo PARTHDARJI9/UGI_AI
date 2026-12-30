@@ -12,8 +12,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
@@ -34,6 +40,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -51,12 +58,17 @@ class DynamicIslandService : Service() {
         const val ACTION_STOP_WAKE = "com.ugi.ai.ugi_mobile.ACTION_STOP_WAKE"
         const val ACTION_PREPARE_WAKE = "com.ugi.ai.ugi_mobile.ACTION_PREPARE_WAKE"
         const val ACTION_EXEC_COMMAND = "com.ugi.ai.ugi_mobile.ACTION_EXEC_COMMAND"
+        const val ACTION_SHOW_FLOATING_AVATAR = "com.ugi.ai.ugi_mobile.ACTION_SHOW_FLOATING_AVATAR"
+        const val ACTION_HIDE_FLOATING_AVATAR = "com.ugi.ai.ugi_mobile.ACTION_HIDE_FLOATING_AVATAR"
+        const val ACTION_SMART_NOTIFY = "com.ugi.ai.ugi_mobile.ACTION_SMART_NOTIFY"
+        const val EXTRA_TITLE = "notify_title"
+        const val EXTRA_MESSAGE = "notify_message"
         const val EXTRA_STATUS = "status_text"
         const val EXTRA_SUBTITLE = "subtitle_text"
         const val EXTRA_MODE = "island_mode"
         const val EXTRA_WAKE_TRIGGERED = "wake_triggered"
         const val EXTRA_COMMAND_TEXT = "command_text"
-        private const val CHANNEL_ID = "ugi_dynamic_island_channel"
+        private const val CHANNEL_ID = "penther_standby_silent"
         private const val NOTIF_ID = 8842
     }
 
@@ -74,11 +86,22 @@ class DynamicIslandService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
+    private var siriEdgeView: View? = null
+    private var siriEdgeAnimator: ValueAnimator? = null
     private var siriOverlayView: LinearLayout? = null
     private var siriCircleView: View? = null
     private var siriCaptionView: TextView? = null
     private var siriPulseAnimator: ObjectAnimator? = null
     private var siriSilenceRunnable: Runnable? = null
+
+    private var floatingAvatarView: LinearLayout? = null
+    private var floatingAvatarAnimator: ValueAnimator? = null
+    private var floatingMenuView: LinearLayout? = null
+    private var screenGuideView: LinearLayout? = null
+    private var screenGuideHideRunnable: Runnable? = null
+    private var approvalOverlayView: LinearLayout? = null
+    private var smartNotifyView: LinearLayout? = null
+    private var smartNotifyHideRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,6 +122,10 @@ class DynamicIslandService : Service() {
             ACTION_STOP -> {
                 stopWakeListener()
                 removeIslandView()
+                hideFloatingAvatar()
+                dismissScreenGuide()
+                dismissTaskApprovalOverlay()
+                dismissSmartNotifyBanner()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                 } else {
@@ -107,6 +134,24 @@ class DynamicIslandService : Service() {
                 }
                 isForegroundStarted = false
                 stopSelf()
+            }
+            ACTION_SHOW_FLOATING_AVATAR -> {
+                if (Settings.canDrawOverlays(this)) {
+                    ensureForeground()
+                    showFloatingAvatar()
+                }
+            }
+            ACTION_HIDE_FLOATING_AVATAR -> {
+                hideFloatingAvatar()
+            }
+            ACTION_SMART_NOTIFY -> {
+                if (Settings.canDrawOverlays(this)) {
+                    val title = intent.getStringExtra(EXTRA_TITLE) ?: "PENTHER AI"
+                    val msg = intent.getStringExtra(EXTRA_MESSAGE) ?: ""
+                    if (msg.isNotBlank()) {
+                        showSmartNotifyBanner(title, msg)
+                    }
+                }
             }
             ACTION_PREPARE_WAKE -> {
                 val hasMic = ContextCompat.checkSelfPermission(
@@ -118,6 +163,7 @@ class DynamicIslandService : Service() {
                 }
             }
             ACTION_START_WAKE -> {
+                removeIslandView()
                 val hasMic = ContextCompat.checkSelfPermission(
                     this,
                     android.Manifest.permission.RECORD_AUDIO
@@ -151,16 +197,26 @@ class DynamicIslandService : Service() {
         val lower = text.lowercase().trim()
         return lower.contains("hey penther") ||
             lower.contains("hey panther") ||
+            lower.contains("hey panthar") ||
+            lower.contains("hey panter") ||
             lower.contains("hey pentar") ||
             lower.contains("hey penter") ||
+            lower.contains("hey pentha") ||
             lower.contains("hey painter") ||
+            lower.contains("hey banther") ||
+            lower.contains("hey panda") ||
+            lower.contains("he panther") ||
+            lower.contains("he penther") ||
             lower.contains("a panther") ||
             lower.contains("ok penther") ||
             lower.contains("ok panther") ||
             lower == "penther" ||
             lower == "panther" ||
+            lower == "panthar" ||
             lower.contains("હે પેન્થર") ||
-            lower.contains("પેન્થર")
+            lower.contains("હે પેંથર") ||
+            lower.contains("પેન્થર") ||
+            lower.contains("પેંથર")
     }
 
     private fun startWakeListener() {
@@ -195,24 +251,22 @@ class DynamicIslandService : Service() {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = list?.firstOrNull() ?: ""
-                    if (isWakePhrase(text)) {
+                    val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
+                    if (list.any { isWakePhrase(it) }) {
                         handleBackgroundWakeTriggered()
                     }
                 }
                 override fun onResults(results: Bundle?) {
                     val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val text = list?.firstOrNull() ?: ""
-                    if (isWakePhrase(text)) {
+                    if (list != null && list.any { isWakePhrase(it) }) {
                         handleBackgroundWakeTriggered()
                     } else if (wakeActive) {
-                        mainHandler.postDelayed({ beginWakeCycle() }, 600)
+                        mainHandler.postDelayed({ beginWakeCycle() }, 150)
                     }
                 }
                 override fun onError(error: Int) {
                     if (wakeActive) {
-                        mainHandler.postDelayed({ beginWakeCycle() }, 900)
+                        mainHandler.postDelayed({ beginWakeCycle() }, 300)
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -311,6 +365,80 @@ class DynamicIslandService : Service() {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+
+        // Apple Intelligence Screen Edge-Glow border (non-touchable full-screen overlay)
+        var edgeAngle = 0f
+        val edgeColors = intArrayOf(
+            Color.parseColor("#5EEBFF"),
+            Color.parseColor("#0077FF"),
+            Color.parseColor("#9B51E0"),
+            Color.parseColor("#FF2E4D"),
+            Color.parseColor("#FFB020"),
+            Color.parseColor("#5EEBFF")
+        )
+        val edgeView = object : View(this) {
+            private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(12).toFloat()
+                maskFilter = BlurMaskFilter(dp(14).toFloat(), BlurMaskFilter.Blur.NORMAL)
+            }
+            private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(4).toFloat()
+            }
+            private val rect = RectF()
+            private val matrix = Matrix()
+            private var shader: SweepGradient? = null
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                if (w > 0 && h > 0) {
+                    shader = SweepGradient(w / 2f, h / 2f, edgeColors, null)
+                }
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val s = shader ?: return
+                matrix.setRotate(edgeAngle, width / 2f, height / 2f)
+                s.setLocalMatrix(matrix)
+                glowPaint.shader = s
+                corePaint.shader = s
+
+                val r = dp(34).toFloat()
+                val glowPad = dp(4).toFloat()
+                rect.set(glowPad, glowPad, width - glowPad, height - glowPad)
+                canvas.drawRoundRect(rect, r, r, glowPaint)
+
+                val corePad = dp(2).toFloat()
+                rect.set(corePad, corePad, width - corePad, height - corePad)
+                canvas.drawRoundRect(rect, r, r, corePaint)
+            }
+        }
+        val edgeParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            windowManager?.addView(edgeView, edgeParams)
+            siriEdgeView = edgeView
+            siriEdgeAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
+                duration = 3200
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { anim ->
+                    edgeAngle = anim.animatedValue as Float
+                    edgeView.invalidate()
+                }
+                start()
+            }
+        } catch (_: Exception) {}
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -438,6 +566,43 @@ class DynamicIslandService : Service() {
     private fun executeBackgroundCommandDirectly(raw: String): Boolean {
         val lower = raw.lowercase().trim()
         try {
+            // 0. Screen Understanding ("screen samjav" / "what's on my screen" / "aa screen")
+            if (lower.contains("screen") || lower.contains("સ્ક્રીન") || lower.contains("aa su che") || lower.contains("આ શું છે")) {
+                if (lower.contains("samj") || lower.contains("what") || lower.contains("explain") ||
+                    lower.contains("guide") || lower.contains("read") || lower.contains("su che") ||
+                    lower.contains("સમજ") || lower.contains("શું છે") || lower.contains("વાંચ")) {
+                    explainCurrentScreenOverlay()
+                    return true
+                }
+            }
+            // 0.5 Approval-based Form Fill / Tap ("form ma ... bhar" / "fill ..." / "type ..." / "tap ...")
+            if (lower.startsWith("fill ") || lower.startsWith("type ") ||
+                lower.contains("form ma") || lower.contains("ફોર્મમાં") || lower.contains("ફોર્મ")) {
+                val value = raw.replace(Regex("(?i)^(fill|type|form ma|ફોર્મમાં|ફોર્મ|bhar|ભર)\\s*"), "")
+                    .replace(Regex("(?i)\\b(bhar|ભર|kar|કરો)\\b"), "")
+                    .trim()
+                if (value.isNotEmpty()) {
+                    if (!PentherAccessibilityService.isEnabled(this)) {
+                        tts?.speak("ફોર્મ ભરવા માટે Accessibility માં PENTHER ચાલુ કરો.", TextToSpeech.QUEUE_FLUSH, null, null)
+                        PentherAccessibilityService.openSettings(this)
+                        return true
+                    }
+                    showTaskApprovalOverlay(
+                        title = "AI TASK APPROVAL",
+                        stepsDesc = "હાલની સ્ક્રીનના ફોર્મમાં લખવું:\n\"$value\"",
+                        onApprove = {
+                            val ok = PentherAccessibilityService.fillFormField(this, null, value)
+                            tts?.speak(
+                                if (ok) "ફોર્મમાં $value ભરી દીધું છે." else "આ સ્ક્રીન પર લખવા માટેનું ખાનું મળ્યું નથી.",
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                null
+                            )
+                        }
+                    )
+                    return true
+                }
+            }
             // 1. Flashlight
             if (lower.contains("torch") || lower.contains("flashlight") || lower.contains("ટોર્ચ")) {
                 val off = lower.contains("off") || lower.contains("બંધ")
@@ -542,6 +707,12 @@ class DynamicIslandService : Service() {
     private fun dismissSiriCircle(resumeWake: Boolean) {
         siriSilenceRunnable?.let { mainHandler.removeCallbacks(it) }
         siriSilenceRunnable = null
+        siriEdgeAnimator?.cancel()
+        siriEdgeAnimator = null
+        siriEdgeView?.let { v ->
+            try { windowManager?.removeView(v) } catch (_: Exception) {}
+        }
+        siriEdgeView = null
         siriPulseAnimator?.cancel()
         siriPulseAnimator = null
         siriOverlayView?.let { v ->
@@ -566,11 +737,13 @@ class DynamicIslandService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "UGI Dynamic Island",
-                NotificationManager.IMPORTANCE_LOW
+                "PENTHER Voice Standby",
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
                 setShowBadge(false)
-                description = "Keeps UGI Dynamic Island active when minimized"
+                setSound(null, null)
+                enableVibration(false)
+                description = "Silent standby for Hey Panther voice trigger"
             }
             nm.createNotificationChannel(channel)
         }
@@ -591,11 +764,12 @@ class DynamicIslandService : Service() {
         }
 
         val notification = builder
-            .setContentTitle("PENTHER Dynamic Island")
-            .setContentText("Tap Dynamic Island to open PENTHER")
+            .setContentTitle("PENTHER")
+            .setContentText("Ready for \"Hey Panther\"")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(pi)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -863,8 +1037,577 @@ class DynamicIslandService : Service() {
         statusTextView = null
     }
 
+    private fun showFloatingAvatar() {
+        if (windowManager == null) {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+        if (floatingAvatarView != null) {
+            floatingAvatarView?.visibility = View.VISIBLE
+            return
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        val quickMenu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#EC070B12"))
+                setStroke(dp(1), Color.parseColor("#885EEBFF"))
+            }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+        }
+        fun addAvatarBtn(label: String, onClick: () -> Unit) {
+            val btn = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#EAF6FF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#225EEBFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    quickMenu.visibility = View.GONE
+                    onClick()
+                }
+            }
+            quickMenu.addView(btn)
+        }
+        addAvatarBtn("👁 Screen") { explainCurrentScreenOverlay() }
+        addAvatarBtn("⚡ Auto") { showAutoFormInspectorOverlay() }
+        addAvatarBtn("↗ App") { openMainApp() }
+        addAvatarBtn("🔦") {
+            try {
+                val cm = getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                val id = cm.cameraIdList.firstOrNull()
+                if (id != null) {
+                    torchQuickOn = !torchQuickOn
+                    cm.setTorchMode(id, torchQuickOn)
+                }
+            } catch (_: Exception) {}
+        }
+        addAvatarBtn("✕") { hideFloatingAvatar() }
+        root.addView(quickMenu)
+        floatingMenuView = quickMenu
+
+        var phase = 0f
+        val avatarView = object : View(this) {
+            private val ringColors = intArrayOf(
+                Color.parseColor("#5EEBFF"),
+                Color.parseColor("#0077FF"),
+                Color.parseColor("#9B51E0"),
+                Color.parseColor("#5EEBFF")
+            )
+            private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(4).toFloat()
+                maskFilter = BlurMaskFilter(dp(8).toFloat(), BlurMaskFilter.Blur.NORMAL)
+            }
+            private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+            }
+            private val coreBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#F0080D16")
+            }
+            private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#5EEBFF")
+            }
+            private val smilePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                strokeCap = Paint.Cap.ROUND
+                color = Color.parseColor("#5EEBFF")
+            }
+            private val matrix = Matrix()
+            private var shader: SweepGradient? = null
+            private val arcRect = RectF()
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                if (w > 0 && h > 0) {
+                    shader = SweepGradient(w / 2f, h / 2f, ringColors, null)
+                }
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val cx = width / 2f
+                val cy = height / 2f
+                val radius = (minOf(width, height) / 2f) - dp(6)
+
+                canvas.drawCircle(cx, cy, radius - dp(2), coreBgPaint)
+
+                shader?.let { s ->
+                    matrix.setRotate(phase * 360f, cx, cy)
+                    s.setLocalMatrix(matrix)
+                    glowPaint.shader = s
+                    ringPaint.shader = s
+                    canvas.drawCircle(cx, cy, radius, glowPaint)
+                    canvas.drawCircle(cx, cy, radius, ringPaint)
+                }
+
+                // AI Character glowing visor eyes & subtle arc smile
+                val blink = kotlin.math.sin(phase * 2.0 * Math.PI).toFloat()
+                val eyeH = if (blink > 0.94f) dp(1).toFloat() else dp(6).toFloat()
+                val eyeW = dp(5).toFloat()
+                val eyeOffset = dp(8).toFloat()
+                val eyeY = cy - dp(3)
+                canvas.drawRoundRect(
+                    cx - eyeOffset - eyeW / 2f, eyeY - eyeH / 2f,
+                    cx - eyeOffset + eyeW / 2f, eyeY + eyeH / 2f,
+                    dp(2).toFloat(), dp(2).toFloat(), eyePaint
+                )
+                canvas.drawRoundRect(
+                    cx + eyeOffset - eyeW / 2f, eyeY - eyeH / 2f,
+                    cx + eyeOffset + eyeW / 2f, eyeY + eyeH / 2f,
+                    dp(2).toFloat(), dp(2).toFloat(), eyePaint
+                )
+
+                arcRect.set(cx - dp(8), cy + dp(1), cx + dp(8), cy + dp(10))
+                canvas.drawArc(arcRect, 15f, 150f, false, smilePaint)
+            }
+        }
+        avatarView.layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+        root.addView(avatarView)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            x = dp(10)
+            y = 0
+        }
+
+        var startX = 0
+        var startY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+        var longPressed = false
+        val longPressRunnable = Runnable {
+            longPressed = true
+            quickMenu.visibility = if (quickMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
+        avatarView.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
+                    startY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    moved = false
+                    longPressed = false
+                    mainHandler.postDelayed(longPressRunnable, 480)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (touchX - event.rawX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (abs(dx) > 10 || abs(dy) > 10) {
+                        moved = true
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        params.x = (startX + dx).coerceAtLeast(0)
+                        params.y = startY + dy
+                        windowManager?.updateViewLayout(root, params)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!moved && !longPressed) {
+                        quickMenu.visibility = View.GONE
+                        showSiriCircleOverlay()
+                        speakAndListenInOverlay()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    true
+                }
+                else -> false
+            }
+        }
+
+        windowManager?.addView(root, params)
+        floatingAvatarView = root
+        floatingAvatarAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2800
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                phase = anim.animatedValue as Float
+                avatarView.invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun hideFloatingAvatar() {
+        floatingAvatarAnimator?.cancel()
+        floatingAvatarAnimator = null
+        floatingAvatarView?.let { v ->
+            try { windowManager?.removeView(v) } catch (_: Exception) {}
+        }
+        floatingAvatarView = null
+        floatingMenuView = null
+    }
+
+    private fun explainCurrentScreenOverlay() {
+        ensureTts()
+        val info = PentherAccessibilityService.analyzeCurrentScreen(this)
+        val enabled = info["enabled"] as? Boolean ?: false
+        val appName = info["appName"] as? String ?: "Screen"
+        val guidance = info["guidance"] as? String ?: ""
+
+        if (!enabled) {
+            tts?.speak("Screen Understanding ચાલુ કરવા Accessibility પરમિશન આપો.", TextToSpeech.QUEUE_FLUSH, null, null)
+            PentherAccessibilityService.openSettings(this)
+            return
+        }
+
+        if (windowManager == null) {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+        dismissScreenGuide()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#F2070B12"))
+                setStroke(dp(1), Color.parseColor("#AA5EEBFF"))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(14).toFloat()
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleTv = TextView(this).apply {
+            text = "👁 SCREEN AI • $appName"
+            setTextColor(Color.parseColor("#5EEBFF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#FF2E4D"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(2), dp(4), dp(2))
+            setOnClickListener { dismissScreenGuide() }
+        }
+        headerRow.addView(titleTv)
+        headerRow.addView(closeBtn)
+        card.addView(headerRow)
+
+        val bodyTv = TextView(this).apply {
+            text = guidance
+            setTextColor(Color.parseColor("#EAF6FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        card.addView(bodyTv)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.88).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = dp(76)
+        }
+
+        try {
+            windowManager?.addView(card, params)
+            screenGuideView = card
+            val hideTask = Runnable { dismissScreenGuide() }
+            screenGuideHideRunnable = hideTask
+            mainHandler.postDelayed(hideTask, 12000)
+        } catch (_: Exception) {}
+
+        tts?.speak(guidance, TextToSpeech.QUEUE_FLUSH, null, null)
+    }
+
+    private fun dismissScreenGuide() {
+        screenGuideHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        screenGuideHideRunnable = null
+        screenGuideView?.let { v ->
+            try { windowManager?.removeView(v) } catch (_: Exception) {}
+        }
+        screenGuideView = null
+    }
+
+    private fun showAutoFormInspectorOverlay() {
+        ensureTts()
+        if (!PentherAccessibilityService.isEnabled(this)) {
+            tts?.speak("AI Task Automation માટે Accessibility પરમિશન આપો.", TextToSpeech.QUEUE_FLUSH, null, null)
+            PentherAccessibilityService.openSettings(this)
+            return
+        }
+        val fields = PentherAccessibilityService.inspectFormFields(this)
+        val desc = if (fields.isNotEmpty()) {
+            "આ સ્ક્રીન પર મળેલા ફોર્મ ખાના:\n• " + fields.take(4).joinToString("\n• ") +
+                "\n\nએપની અંદર Automation Center માંથી ફોર્મ ભરી શકો છો અથવા 'Fill ...' બોલી શકો છો."
+        } else {
+            "આ સ્ક્રીન પર કોઈ ખાલી ફોર્મ ફિલ્ડ મળ્યું નથી. Automation Center ખોલીને એપ અને ટાસ્ક પસંદ કરો."
+        }
+        showTaskApprovalOverlay(
+            title = "AI TASK AUTOMATION",
+            stepsDesc = desc,
+            approveLabel = "↗ OPEN AUTOMATION",
+            onApprove = { openMainApp() }
+        )
+    }
+
+    private fun showTaskApprovalOverlay(
+        title: String,
+        stepsDesc: String,
+        approveLabel: String = "✅ APPROVE",
+        onApprove: () -> Unit
+    ) {
+        if (windowManager == null) {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+        dismissTaskApprovalOverlay()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#F5070B12"))
+                setStroke(dp(1), Color.parseColor("#CC34D399"))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(16).toFloat()
+        }
+
+        val titleTv = TextView(this).apply {
+            text = "⚡ $title"
+            setTextColor(Color.parseColor("#34D399"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        card.addView(titleTv)
+
+        val bodyTv = TextView(this).apply {
+            text = stepsDesc
+            setTextColor(Color.parseColor("#EAF6FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        card.addView(bodyTv)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val cancelBtn = TextView(this).apply {
+            text = "✕ CANCEL"
+            setTextColor(Color.parseColor("#FF2E4D"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#22FF2E4D"))
+                setStroke(dp(1), Color.parseColor("#88FF2E4D"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener { dismissTaskApprovalOverlay() }
+        }
+        val approveBtn = TextView(this).apply {
+            text = approveLabel
+            setTextColor(Color.parseColor("#05070A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#34D399"))
+            }
+            setOnClickListener {
+                dismissTaskApprovalOverlay()
+                onApprove()
+            }
+        }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(approveBtn)
+        card.addView(btnRow)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.88).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+        try {
+            windowManager?.addView(card, params)
+            approvalOverlayView = card
+        } catch (_: Exception) {}
+        tts?.speak("તમારી મંજૂરી જોઈએ છે. કૃપા કરીને Approve અથવા Cancel દબાવો.", TextToSpeech.QUEUE_FLUSH, null, null)
+    }
+
+    private fun dismissTaskApprovalOverlay() {
+        approvalOverlayView?.let { v ->
+            try { windowManager?.removeView(v) } catch (_: Exception) {}
+        }
+        approvalOverlayView = null
+    }
+
+    private fun showSmartNotifyBanner(title: String, message: String) {
+        if (windowManager == null) {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+        dismissSmartNotifyBanner()
+
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#F0080D16"))
+                setStroke(dp(1), Color.parseColor("#995EEBFF"))
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            elevation = dp(12).toFloat()
+        }
+
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#5EEBFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) }
+        }
+        banner.addView(dot)
+
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val titleTv = TextView(this).apply {
+            text = title
+            setTextColor(Color.parseColor("#5EEBFF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val msgTv = TextView(this).apply {
+            text = message
+            setTextColor(Color.parseColor("#EAF6FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 2
+        }
+        textCol.addView(titleTv)
+        textCol.addView(msgTv)
+        banner.addView(textCol)
+
+        val closeTv = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#6B7C8F"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(8), dp(2), dp(2), dp(2))
+            setOnClickListener { dismissSmartNotifyBanner() }
+        }
+        banner.addView(closeTv)
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.86).toInt(),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = dp(18)
+        }
+        try {
+            windowManager?.addView(banner, params)
+            smartNotifyView = banner
+            val hideTask = Runnable { dismissSmartNotifyBanner() }
+            smartNotifyHideRunnable = hideTask
+            mainHandler.postDelayed(hideTask, 4500)
+        } catch (_: Exception) {}
+    }
+
+    private fun dismissSmartNotifyBanner() {
+        smartNotifyHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        smartNotifyHideRunnable = null
+        smartNotifyView?.let { v ->
+            try { windowManager?.removeView(v) } catch (_: Exception) {}
+        }
+        smartNotifyView = null
+    }
+
     override fun onDestroy() {
         dismissSiriCircle(resumeWake = false)
+        hideFloatingAvatar()
+        dismissScreenGuide()
+        dismissTaskApprovalOverlay()
+        dismissSmartNotifyBanner()
         stopWakeListener()
         try { tts?.shutdown() } catch (_: Exception) {}
         removeIslandView()
