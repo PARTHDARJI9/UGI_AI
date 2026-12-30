@@ -33,6 +33,7 @@ from ui.penther_pc.components import (
     ThemeManager,
 )
 from ui.penther_pc.gesture_engine import GestureEngine
+from ui.penther_pc.pages_nexus import PentherNexusPage
 from ui.penther_pc.pages_redesign import (
     AgentsPage,
     AutomationPage,
@@ -78,6 +79,7 @@ NAV_ITEMS = [
     ("📡", "Desktop Remote", 12),
     ("📊", "Live PC Telemetry", 13),
     ("⚙", "Settings", 14),
+    ("🌌", "PENTHER Nexus", 15),
 ]
 
 
@@ -167,15 +169,18 @@ class PentherPcWindow(QMainWindow):
         self.p_remote = DesktopRemotePage(self.store)
         self.p_telem = TelemetryPage()
         self.p_settings = SettingsPermissionsPage(self.store, self._notify)
+        self.p_nexus = PentherNexusPage(self.store, self.brain, self.voice, self.gesture_engine)
 
         self._pages = [
             self.p_dash, self.p_voice, self.p_vision, self.p_gesture,
             self.p_hybrid, self.p_auto, self.p_agents, self.p_sec,
             self.p_mem, self.p_plan, self.p_tasks, self.p_files,
-            self.p_remote, self.p_telem, self.p_settings,
+            self.p_remote, self.p_telem, self.p_settings, self.p_nexus,
         ]
         for p in self._pages:
             self.stack.addWidget(p)
+
+        self.p_nexus.navigate_requested.connect(self._switch_page)
 
         self.p_dash.navigate_requested.connect(self._switch_page)
         self.p_dash.command_submitted.connect(self._run_global_command)
