@@ -177,7 +177,7 @@ class HologramAvatarWidget(QWidget):
         s_grad.setColorAt(0.55, QColor(56, 189, 248, 105))
         s_grad.setColorAt(1.0, QColor(7, 17, 24, 0))
         p.setBrush(s_grad)
-        p.setPen(QPen(QColor(186, 230, 253, 110), 1.1))
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawPath(shoulders)
 
         # Flowing layered holographic hair waves
@@ -193,7 +193,7 @@ class HologramAvatarWidget(QWidget):
         h_grad.setColorAt(0.5, QColor(103, 232, 249, 130))
         h_grad.setColorAt(1.0, QColor(14, 116, 144, 15))
         p.setBrush(h_grad)
-        p.setPen(QPen(QColor(186, 230, 253, 140), 1.2))
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawPath(hair)
 
         # Abstract luminous faceless head
