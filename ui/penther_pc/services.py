@@ -9,6 +9,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -426,6 +427,17 @@ class WindowsControlService:
     @classmethod
     def launch_pc_app(cls, app_query: str) -> str:
         q = app_query.strip().lower()
+        if ("whatsapp" in q or "વોટ્સએપ" in q) and len(q.split()) > 1:
+            cleaned = re.sub(
+                r"(?i)\b(whatsapp|web|ma|maa|in|on|open|launch|kholo|khol|chat|message|msg|ni|nu|na|ne|of|to|for|karo|batav)\b",
+                " ",
+                app_query,
+            )
+            cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
+            if cleaned:
+                return cls.open_whatsapp_chat(cleaned)
+            q = "whatsapp"
         local = os.path.expandvars("%LOCALAPPDATA%")
         known = {
             "whatsapp": [os.path.join(local, "WhatsApp", "WhatsApp.exe")],
@@ -498,8 +510,25 @@ class WindowsControlService:
 
         focused = cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
         if not focused:
+            # Check if Chrome is running with WhatsApp in a background tab via Ctrl+Shift+A
+            if cls.focus_window_by_keyword("", "chrome"):
+                try:
+                    import pyautogui
+                    time.sleep(0.35)
+                    pyautogui.hotkey("ctrl", "shift", "a")
+                    time.sleep(0.45)
+                    pyautogui.write("WhatsApp", interval=0.02)
+                    time.sleep(0.45)
+                    pyautogui.press("enter")
+                    time.sleep(0.6)
+                    info_now = cls.get_foreground_window_info()
+                    if "whatsapp" in (info_now.get("title") or "").lower():
+                        focused = info_now.get("title")
+                except Exception:
+                    pass
+        if not focused:
             cls.launch_pc_app("whatsapp")
-            time.sleep(2.2)
+            time.sleep(2.4)
             cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
         else:
             time.sleep(0.5)

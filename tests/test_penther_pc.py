@@ -99,3 +99,8 @@ def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
             wa_res = brain.process("WHATSAPP MA NIKET DARJI NI CHAT KHOLO")
             assert wa_res["action"] == "whatsapp_chat"
             mock_wa.assert_called_once()
+
+        with patch("ui.penther_pc.services.WindowsControlService.open_whatsapp_chat", return_value="OK_DIRECT") as mock_wa2:
+            from ui.penther_pc.services import WindowsControlService
+            assert WindowsControlService.launch_pc_app("WHATSAPP MA NIKET DARJI NI CHAT") == "OK_DIRECT"
+            mock_wa2.assert_called_once_with("NIKET DARJI")
