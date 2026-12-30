@@ -93,3 +93,9 @@ def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
 
         clean = WebAgent.extract_text_from_html("<html><script>bad()</script><body><h1>Hello</h1><p>World</p></body></html>")
         assert clean == "Hello World"
+
+        assert brain._extract_whatsapp_contact("WHATSAPP MA NIKET DARJI NI CHAT KHOLO").lower() == "niket darji"
+        with patch("ui.penther_pc.ai_brain.WindowsControlService.open_whatsapp_chat", return_value="OK") as mock_wa:
+            wa_res = brain.process("WHATSAPP MA NIKET DARJI NI CHAT KHOLO")
+            assert wa_res["action"] == "whatsapp_chat"
+            mock_wa.assert_called_once()

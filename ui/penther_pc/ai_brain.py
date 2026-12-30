@@ -99,7 +99,7 @@ class AiBrain:
         web_block = (f"\nLive Web Search Results (use to answer accurately):\n{web_context}") if web_context else ""
         tools_block = (
             "\nIf the user wants a PC action, you may include ONE tag at the very start of your reply:\n"
-            "[TOOL:open_app|app_name] or [TOOL:screenshot|] or [TOOL:volume_up|] or [TOOL:volume_down|] or [TOOL:mute|] or [TOOL:web_search|query]\n"
+            "[TOOL:open_app|app_name] or [TOOL:whatsapp_chat|contact_name] or [TOOL:screenshot|] or [TOOL:volume_up|] or [TOOL:volume_down|] or [TOOL:mute|] or [TOOL:web_search|query]\n"
             "Otherwise, answer directly and naturally in the user's language (Gujarati, English, or Gujarati-English mix). Never say a command is missing."
         )
         msgs = [{"role": "system", "content": persona_prompt + mem_block + web_block + tools_block}]
@@ -162,6 +162,8 @@ class AiBrain:
         action_res = None
         if tool_name == "open_app" and arg:
             action_res = WindowsControlService.launch_pc_app(arg)
+        elif tool_name == "whatsapp_chat" and arg:
+            action_res = WindowsControlService.open_whatsapp_chat(arg)
         elif tool_name == "screenshot":
             path = WindowsControlService.take_screenshot()
             action_res = f"Screenshot સેવ થઈ ગયો: {path}"
@@ -234,6 +236,13 @@ class AiBrain:
         if "click here" in lower:
             return self._finish("Mouse click executed at current cursor.", "Local Brain", action="hybrid_click")
 
+        # Smart WhatsApp Contact Chat Opener (Gujarati / Hinglish / English)
+        if "whatsapp" in lower or "વોટ્સએપ" in lower:
+            contact = self._extract_whatsapp_contact(raw)
+            if contact:
+                res = WindowsControlService.open_whatsapp_chat(contact)
+                return self._finish(res, "Local Brain", action="whatsapp_chat")
+
         m_open_search = re.search(r"(?:open|kholo|khol|ખોલ)\s+([a-zA-Z0-9_]+)\s+(?:and|ane|અને)\s+(?:search|શોધ)\s+(.+)", raw, re.IGNORECASE)
         if m_open_search:
             app_name = m_open_search.group(1).strip()
@@ -301,6 +310,18 @@ class AiBrain:
             "બોલો Parth! હું તૈયાર છું. તમે કોઈપણ સવાલ પૂછી શકો છો અથવા Open WhatsApp, Screenshot, Gesture AI જેવા કામ કહી શકો છો.",
             "Local Brain",
         )
+
+    @staticmethod
+    def _extract_whatsapp_contact(raw: str) -> str:
+        """Extract contact name from phrases like 'whatsapp ma niket darji ni chat kholo'."""
+        cleaned = re.sub(
+            r"(?i)\b(whatsapp|web|ma|maa|in|on|open|launch|kholo|khol|chat|message|msg|ni|nu|na|ne|of|to|for|karo|batav)\b",
+            " ",
+            raw,
+        )
+        cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
+        return cleaned
 
     def _finish(self, reply: str, source: str, action: str | None = None, plan_steps: list[str] | None = None) -> dict:
         self.history.append({"role": "assistant", "content": reply, "time": datetime.now().strftime("%H:%M")})

@@ -487,6 +487,45 @@ class WindowsControlService:
             subprocess.Popen([cexe, url], shell=False) if cexe else webbrowser.open(url)
             return f"'{target}' PC એપ ન મળી, એટલે Chrome માં સર્ચ ખોલ્યું."
 
+    @classmethod
+    def open_whatsapp_chat(cls, contact_name: str) -> str:
+        """Focus WhatsApp (Desktop or Chrome tab), search contact_name, and open the chat."""
+        import time
+
+        name = (contact_name or "").strip()
+        if not name:
+            return cls.launch_pc_app("whatsapp")
+
+        focused = cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
+        if not focused:
+            cls.launch_pc_app("whatsapp")
+            time.sleep(2.2)
+            cls.focus_window_by_keyword("WhatsApp") or cls.focus_window_by_keyword("WhatsApp", "chrome")
+        else:
+            time.sleep(0.5)
+
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $args[0]", name],
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            import pyautogui
+            info = cls.get_foreground_window_info()
+            proc = (info.get("process") or "").lower()
+            if "chrome" in proc or "msedge" in proc or "firefox" in proc:
+                pyautogui.hotkey("ctrl", "alt", "/")
+            else:
+                pyautogui.hotkey("ctrl", "f")
+            time.sleep(0.45)
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.95)
+            pyautogui.press("enter")
+            return f"WhatsApp માં '{name}' ની ચેટ ખોલી દીધી છે."
+        except Exception as exc:
+            return f"WhatsApp ખોલ્યું, પરંતુ '{name}' શોધવામાં એરર: {exc}"
+
     @staticmethod
     def take_screenshot() -> str:
         os.makedirs(os.path.join(DATA_DIR, "screenshots"), exist_ok=True)
