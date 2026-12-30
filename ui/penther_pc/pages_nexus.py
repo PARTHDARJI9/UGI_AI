@@ -120,22 +120,68 @@ class NeuralCoreWidget(QWidget):
             p.drawLine(0, int(sy), int(mid_x), int(sy))
             p.drawLine(int(mid_x), int(sy), int(cx - 46), int(cy))
 
-        # Pulsing Holographic Core
-        pulse = 5.0 * math.sin(self._phase)
-        rad = 44 + pulse
+        # Pulsing Holographic Ethereal Female Silhouette (100% original QPainter)
+        from PySide6.QtGui import QPainterPath
+        pulse = 4.0 * math.sin(self._phase)
+        breathe = 2.5 * math.sin(self._phase * 0.7)
+        rad = 56 + pulse
+
+        # Outer mist aura
         grad = QRadialGradient(cx, cy, rad * 1.9)
-        grad.setColorAt(0.0, QColor(224, 247, 255, 245))
-        grad.setColorAt(0.45, QColor(56, 189, 248, 185))
-        grad.setColorAt(1.0, QColor(37, 99, 235, 0))
+        grad.setColorAt(0.0, QColor(186, 230, 253, 140))
+        grad.setColorAt(0.45, QColor(56, 189, 248, 85))
+        grad.setColorAt(1.0, QColor(15, 23, 42, 0))
         p.setBrush(grad)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(int(cx - rad * 1.9), int(cy - rad * 1.9), int(rad * 3.8), int(rad * 3.8))
 
-        for k in range(3):
-            ring_r = 34 + k * 14 + pulse * 0.5
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(125, 211, 252, 160 - k * 40), 1.4))
-            p.drawEllipse(int(cx - ring_r), int(cy - ring_r), int(ring_r * 2), int(ring_r * 2))
+        # Draped shoulders & neck mist
+        body = QPainterPath()
+        body.moveTo(cx - 58, cy + 72 + breathe)
+        body.cubicTo(cx - 48, cy + 28, cx - 22, cy + 20, cx - 12, cy + 6)
+        body.lineTo(cx + 12, cy + 6)
+        body.cubicTo(cx + 22, cy + 20, cx + 48, cy + 28, cx + 58, cy + 72 + breathe)
+        body.cubicTo(cx + 20, cy + 82, cx - 20, cy + 82, cx - 58, cy + 72 + breathe)
+        b_grad = QRadialGradient(cx, cy + 36, 68)
+        b_grad.setColorAt(0.0, QColor(224, 247, 255, 195))
+        b_grad.setColorAt(0.6, QColor(56, 189, 248, 105))
+        b_grad.setColorAt(1.0, QColor(15, 23, 42, 10))
+        p.setBrush(b_grad)
+        p.setPen(QPen(QColor(186, 230, 253, 130), 1.2))
+        p.drawPath(body)
+
+        # Flowing holographic hair waves
+        hair = QPainterPath()
+        hair.moveTo(cx - 42, cy + 28 + breathe)
+        hair.cubicTo(cx - 56, cy - 18, cx - 34, cy - 64, cx + 2, cy - 66 + breathe * 0.5)
+        hair.cubicTo(cx + 38, cy - 64, cx + 52, cy - 20, cx + 38, cy + 24 + breathe)
+        hair.cubicTo(cx + 26, cy + 8, cx + 18, cy - 12, cx + 16, cy - 28)
+        hair.cubicTo(cx + 4, cy - 46, cx - 16, cy - 42, cx - 22, cy - 16)
+        hair.cubicTo(cx - 28, cy + 4, cx - 30, cy + 18, cx - 42, cy + 28 + breathe)
+        h_grad = QRadialGradient(cx - 6, cy - 30, 62)
+        h_grad.setColorAt(0.0, QColor(224, 247, 255, 210))
+        h_grad.setColorAt(0.55, QColor(56, 189, 248, 120))
+        h_grad.setColorAt(1.0, QColor(37, 99, 235, 25))
+        p.setBrush(h_grad)
+        p.setPen(QPen(QColor(186, 230, 253, 150), 1.1))
+        p.drawPath(hair)
+
+        # Luminous faceless head silhouette
+        head_grad = QRadialGradient(cx + 6, cy - 26 + breathe * 0.5, 26)
+        head_grad.setColorAt(0.0, QColor(240, 249, 255, 235))
+        head_grad.setColorAt(0.65, QColor(125, 211, 252, 160))
+        head_grad.setColorAt(1.0, QColor(56, 189, 248, 30))
+        p.setBrush(head_grad)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(int(cx - 19), int(cy - 49 + breathe * 0.5), 38, 46)
+
+        # Floating mist particles around avatar
+        for idx in range(10):
+            ang = self._phase * 0.6 + idx * 0.628
+            px = cx + (52 + (idx % 3) * 10) * math.cos(ang)
+            py = cy - 8 + (42 + (idx % 2) * 12) * math.sin(ang * 1.1)
+            p.setBrush(QColor(186, 230, 253, 170))
+            p.drawEllipse(int(px), int(py), 3, 3)
 
 
 class IsometricVisualWidget(QWidget):
