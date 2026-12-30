@@ -104,3 +104,4 @@ def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
             from ui.penther_pc.services import WindowsControlService
             assert WindowsControlService.launch_pc_app("WHATSAPP MA NIKET DARJI NI CHAT") == "OK_DIRECT"
             mock_wa2.assert_called_once_with("NIKET DARJI")
+            assert WindowsControlService.extract_whatsapp_contact("WHATSAPP MA NIKET DARJI NI CHAT KHOLO") == "NIKET DARJI"

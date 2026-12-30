@@ -314,14 +314,7 @@ class AiBrain:
     @staticmethod
     def _extract_whatsapp_contact(raw: str) -> str:
         """Extract contact name from phrases like 'whatsapp ma niket darji ni chat kholo'."""
-        cleaned = re.sub(
-            r"(?i)\b(whatsapp|web|ma|maa|in|on|open|launch|kholo|khol|chat|message|msg|ni|nu|na|ne|of|to|for|karo|batav)\b",
-            " ",
-            raw,
-        )
-        cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
-        cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
-        return cleaned
+        return WindowsControlService.extract_whatsapp_contact(raw)
 
     def _finish(self, reply: str, source: str, action: str | None = None, plan_steps: list[str] | None = None) -> dict:
         self.history.append({"role": "assistant", "content": reply, "time": datetime.now().strftime("%H:%M")})

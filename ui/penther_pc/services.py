@@ -424,17 +424,22 @@ class WindowsControlService:
                 return c
         return shutil.which("chrome")
 
+    @staticmethod
+    def extract_whatsapp_contact(raw: str) -> str:
+        """Extract only the contact name from phrases like 'WHATSAPP MA NIKET DARJI NI CHAT KHOLO'."""
+        cleaned = re.sub(
+            r"(?i)\b(whatsapp|web|app|tab|ma|maa|in|on|open|launch|kholo|khol|kholjo|chat|chet|message|msg|ni|nu|na|ne|of|to|for|karo|batav|search|find)\b",
+            " ",
+            raw or "",
+        )
+        cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
+        return re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
+
     @classmethod
     def launch_pc_app(cls, app_query: str) -> str:
         q = app_query.strip().lower()
         if ("whatsapp" in q or "વોટ્સએપ" in q) and len(q.split()) > 1:
-            cleaned = re.sub(
-                r"(?i)\b(whatsapp|web|ma|maa|in|on|open|launch|kholo|khol|chat|message|msg|ni|nu|na|ne|of|to|for|karo|batav)\b",
-                " ",
-                app_query,
-            )
-            cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
-            cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
+            cleaned = cls.extract_whatsapp_contact(app_query)
             if cleaned:
                 return cls.open_whatsapp_chat(cleaned)
             q = "whatsapp"
@@ -542,10 +547,10 @@ class WindowsControlService:
 
     @classmethod
     def open_whatsapp_chat(cls, contact_name: str) -> str:
-        """Focus real WhatsApp (Desktop or Chrome tab), search contact_name, and open the chat."""
+        """Focus real WhatsApp (Desktop or Chrome tab), search ONLY contact_name, and open the chat."""
         import time
 
-        name = (contact_name or "").strip()
+        name = cls.extract_whatsapp_contact(contact_name) or (contact_name or "").strip()
         if not name:
             return cls.launch_pc_app("whatsapp")
 
