@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+from core.automation.web_agent import WebAgent
 from core.communication.remote_tunnel import RemoteTunnelManager
 from ui.penther_pc.ai_brain import AiBrain
 from ui.penther_pc.services import PersistenceService, SecurityVaultService
@@ -71,3 +72,24 @@ def test_remote_tunnel_status_and_stop(tmp_path: Path):
 
     stopped = mgr.stop_tunnel()
     assert stopped["process_running"] is False
+
+
+def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        brain = AiBrain(store)
+        brain.set_personality("Witty (Smart)")
+        assert brain.personality == "Witty (Smart)"
+
+        brain._extract_and_save_memory("Remember that my favorite color is cyan")
+        assert any("cyan" in f.lower() for f in store.state.get("learned_facts", []))
+
+        assert brain._needs_live_web("today weather in surat") is True
+        reply, act = brain._execute_tool_tag("[TOOL:volume_up|] Volume increased!")
+        assert act == "volume_up"
+        assert "Volume" in reply
+
+        clean = WebAgent.extract_text_from_html("<html><script>bad()</script><body><h1>Hello</h1><p>World</p></body></html>")
+        assert clean == "Hello World"
