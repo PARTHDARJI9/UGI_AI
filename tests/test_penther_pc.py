@@ -106,6 +106,9 @@ def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
             mock_wa2.assert_called_once_with("NIKET DARJI")
             assert WindowsControlService.extract_whatsapp_contact("WHATSAPP MA NIKET DARJI NI CHAT KHOLO") == "NIKET DARJI"
             assert WindowsControlService.extract_whatsapp_contact("open whatsapp ni niket darji chat") == "niket darji"
+            c, m = WindowsControlService.parse_whatsapp_command("whatsapp ma niket darji ni chat khol and ene em mes kar ke hu aavu chu 5 minit ma")
+            assert c == "niket darji"
+            assert m == "hu aavu chu 5 minit ma"
 
 
 def test_web_bridge_actions(tmp_path: Path):

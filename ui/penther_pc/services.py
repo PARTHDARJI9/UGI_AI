@@ -425,6 +425,24 @@ class WindowsControlService:
         return shutil.which("chrome")
 
     @staticmethod
+    def parse_whatsapp_command(raw: str) -> tuple[str, str]:
+        """Split 'whatsapp ma niket darji ... and ene mes kar ke hu aavu chu' -> ('niket darji', 'hu aavu chu')."""
+        text = (raw or "").strip()
+        msg_pat = re.compile(
+            r"(?i)(?:\s*(?:,|and|ane|અને)\s+)?\b(?:ene|tene|em|pachi)?\s*"
+            r"(?:message|mes|msg|kaheje|kahe|kaho|lakhje|lakho|bolje|send(?:\s+message)?|saying)\b"
+            r"(?:\s+kar(?:o|je)?)?(?:\s+ke|\s*:)?\s+(.+)$"
+        )
+        m = msg_pat.search(text)
+        if m:
+            left = text[: m.start()].strip()
+            msg = m.group(1).strip(" .,-:?'\"")
+            contact = WindowsControlService.extract_whatsapp_contact(left)
+            if contact:
+                return contact, msg
+        return WindowsControlService.extract_whatsapp_contact(text), ""
+
+    @staticmethod
     def extract_whatsapp_contact(raw: str) -> str:
         """Extract only the contact name from phrases like 'WHATSAPP MA NIKET DARJI NI CHAT KHOLO'."""
         cleaned = re.sub(
@@ -439,9 +457,9 @@ class WindowsControlService:
     def launch_pc_app(cls, app_query: str) -> str:
         q = app_query.strip().lower()
         if ("whatsapp" in q or "વોટ્સએપ" in q) and len(q.split()) > 1:
-            cleaned = cls.extract_whatsapp_contact(app_query)
-            if cleaned:
-                return cls.open_whatsapp_chat(cleaned)
+            contact, msg = cls.parse_whatsapp_command(app_query)
+            if contact:
+                return cls.open_whatsapp_chat(contact, msg)
             q = "whatsapp"
         local = os.path.expandvars("%LOCALAPPDATA%")
         known = {
@@ -545,12 +563,33 @@ class WindowsControlService:
         _user32.SetForegroundWindow(hwnd)
         return title
 
+    @staticmethod
+    def _set_clipboard(text: str):
+        try:
+            import win32clipboard
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"],
+                input=text,
+                text=True,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
     @classmethod
-    def open_whatsapp_chat(cls, contact_name: str) -> str:
-        """Focus real WhatsApp (Desktop or Chrome tab), search ONLY contact_name, and open the chat."""
+    def open_whatsapp_chat(cls, contact_name: str, message_text: str = "") -> str:
+        """Focus real WhatsApp, search ONLY contact_name, open chat, and optionally send message_text."""
         import time
 
-        name = cls.extract_whatsapp_contact(contact_name) or (contact_name or "").strip()
+        parsed_name, parsed_msg = cls.parse_whatsapp_command(contact_name)
+        name = parsed_name or (contact_name or "").strip()
+        msg = (message_text or parsed_msg or "").strip()
         if not name:
             return cls.launch_pc_app("whatsapp")
 
@@ -581,23 +620,7 @@ class WindowsControlService:
             time.sleep(0.5)
 
         try:
-            # Set Windows clipboard synchronously (supports Unicode/Gujarati)
-            try:
-                import win32clipboard
-                win32clipboard.OpenClipboard()
-                try:
-                    win32clipboard.EmptyClipboard()
-                    win32clipboard.SetClipboardText(name, win32clipboard.CF_UNICODETEXT)
-                finally:
-                    win32clipboard.CloseClipboard()
-            except Exception:
-                subprocess.run(
-                    ["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"],
-                    input=name,
-                    text=True,
-                    check=False,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+            cls._set_clipboard(name)
 
             import pyautogui
             info = cls.get_foreground_window_info()
@@ -613,6 +636,15 @@ class WindowsControlService:
             pyautogui.hotkey("ctrl", "v")
             time.sleep(0.95)
             pyautogui.press("enter")
+
+            if msg:
+                time.sleep(0.75)
+                cls._set_clipboard(msg)
+                pyautogui.hotkey("ctrl", "v")
+                time.sleep(0.2)
+                pyautogui.press("enter")
+                return f"WhatsApp માં '{name}' ને મેસેજ મોકલી દીધો છે: \"{msg}\""
+
             return f"WhatsApp માં '{name}' ની ચેટ ખોલી દીધી છે."
         except Exception as exc:
             return f"WhatsApp ખોલ્યું, પરંતુ '{name}' શોધવામાં એરર: {exc}"

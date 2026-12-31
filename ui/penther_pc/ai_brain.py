@@ -236,11 +236,11 @@ class AiBrain:
         if "click here" in lower:
             return self._finish("Mouse click executed at current cursor.", "Local Brain", action="hybrid_click")
 
-        # Smart WhatsApp Contact Chat Opener (Gujarati / Hinglish / English)
+        # Smart WhatsApp Contact Chat Opener + Optional Message Sender (Gujarati / Hinglish / English)
         if "whatsapp" in lower or "વોટ્સએપ" in lower:
-            contact = self._extract_whatsapp_contact(raw)
+            contact, msg = WindowsControlService.parse_whatsapp_command(raw)
             if contact:
-                res = WindowsControlService.open_whatsapp_chat(contact)
+                res = WindowsControlService.open_whatsapp_chat(contact, msg)
                 return self._finish(res, "Local Brain", action="whatsapp_chat")
 
         m_open_search = re.search(r"(?:open|kholo|khol|ખોલ)\s+([a-zA-Z0-9_]+)\s+(?:and|ane|અને)\s+(?:search|શોધ)\s+(.+)", raw, re.IGNORECASE)
