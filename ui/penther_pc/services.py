@@ -429,7 +429,7 @@ class WindowsControlService:
         """Split 'whatsapp ma niket darji ... and ene mes kar ke hu aavu chu' -> ('niket darji', 'hu aavu chu')."""
         text = (raw or "").strip()
         msg_pat = re.compile(
-            r"(?i)(?:\s*(?:,|and|ane|અને)\s+)?\b(?:ene|tene|em|pachi)?\s*"
+            r"(?i)(?:\s*(?:,|and|ane|અને)\s+)?\b(?:(?:ene|tene|em|pachi)\s+)*"
             r"(?:message|mes|msg|kaheje|kahe|kaho|lakhje|lakho|bolje|send(?:\s+message)?|saying)\b"
             r"(?:\s+kar(?:o|je)?)?(?:\s+ke|\s*:)?\s+(.+)$"
         )
