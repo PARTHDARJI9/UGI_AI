@@ -12,9 +12,11 @@ from __future__ import annotations
 import math
 import threading
 from datetime import datetime
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal, QObject
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal, QObject
 from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
+from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -35,6 +38,8 @@ class _NexusSignals(QObject):
     feed_ready = Signal(list)
     ai_reply = Signal(str, str)
     voice_text = Signal(str)
+    holo_state = Signal(str)
+    holo_level = Signal(float)
 
 
 class DotGlobeWidget(QWidget):
@@ -81,107 +86,87 @@ class DotGlobeWidget(QWidget):
                     p.drawEllipse(int(x - sz / 2), int(y - sz / 2), int(sz), int(sz))
 
 
-class NeuralCoreWidget(QWidget):
-    """Original QPainter circuit-connected PENTHER holographic core."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumHeight(210)
-        self._phase = 0.0
-        self._active = False
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start(35)
-
-    def set_active(self, active: bool):
-        self._active = active
-
-    def _tick(self):
-        self._phase += 0.12 if self._active else 0.05
-        self.update()
+class _CircuitTracesWidget(QWidget):
+    """Draws the 4 glowing connection lines from MEMORY/SKILLS/CHARACTER/SETTING to the hologram's left edge."""
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width(), self.height()
-        cx, cy = w * 0.62, h * 0.5
-
-        # Circuit traces from left nodes to core
         colors = [
-            QColor(56, 189, 248, 170),
-            QColor(16, 185, 129, 170),
-            QColor(244, 63, 94, 170),
-            QColor(148, 163, 184, 150),
+            QColor(56, 189, 248, 190),
+            QColor(16, 185, 129, 190),
+            QColor(244, 63, 94, 190),
+            QColor(148, 163, 184, 170),
         ]
         for i, col in enumerate(colors):
-            sy = h * (0.2 + i * 0.2)
+            sy = h * (0.14 + i * 0.24)
+            ey = h * (0.28 + i * 0.14)
+            mid_x = w * (0.38 + (i % 2) * 0.16)
             p.setPen(QPen(col, 1.6))
-            mid_x = w * 0.28 + (i % 2) * 18
             p.drawLine(0, int(sy), int(mid_x), int(sy))
-            p.drawLine(int(mid_x), int(sy), int(cx - 46), int(cy))
+            p.drawLine(int(mid_x), int(sy), int(mid_x), int(ey))
+            p.drawLine(int(mid_x), int(ey), w, int(ey))
 
-        # Pulsing Holographic Ethereal Female Silhouette (100% original QPainter)
-        from PySide6.QtGui import QPainterPath
-        pulse = 4.0 * math.sin(self._phase)
-        breathe = 2.5 * math.sin(self._phase * 0.7)
-        rad = 56 + pulse
 
-        # Outer mist aura
-        grad = QRadialGradient(cx, cy, rad * 1.9)
-        grad.setColorAt(0.0, QColor(186, 230, 253, 140))
-        grad.setColorAt(0.45, QColor(56, 189, 248, 85))
-        grad.setColorAt(1.0, QColor(15, 23, 42, 0))
-        p.setBrush(grad)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(int(cx - rad * 1.9), int(cy - rad * 1.9), int(rad * 3.8), int(rad * 3.8))
+class NeuralCoreWidget(QWidget):
+    """Neural Core right-hand container: 4 circuit lines connecting to transparent WebGL QWebEngineView."""
 
-        # Draped shoulders & neck mist
-        body = QPainterPath()
-        body.moveTo(cx - 58, cy + 72 + breathe)
-        body.cubicTo(cx - 48, cy + 28, cx - 22, cy + 20, cx - 12, cy + 6)
-        body.lineTo(cx + 12, cy + 6)
-        body.cubicTo(cx + 22, cy + 20, cx + 48, cy + 28, cx + 58, cy + 72 + breathe)
-        body.cubicTo(cx + 20, cy + 82, cx - 20, cy + 82, cx - 58, cy + 72 + breathe)
-        b_grad = QRadialGradient(cx, cy + 36, 68)
-        b_grad.setColorAt(0.0, QColor(224, 247, 255, 195))
-        b_grad.setColorAt(0.6, QColor(56, 189, 248, 105))
-        b_grad.setColorAt(1.0, QColor(15, 23, 42, 10))
-        p.setBrush(b_grad)
-        p.setPen(QPen(QColor(186, 230, 253, 130), 1.2))
-        p.drawPath(body)
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(230)
+        self._ready = False
+        self._pending_state = "idle"
 
-        # Flowing holographic hair waves
-        hair = QPainterPath()
-        hair.moveTo(cx - 42, cy + 28 + breathe)
-        hair.cubicTo(cx - 56, cy - 18, cx - 34, cy - 64, cx + 2, cy - 66 + breathe * 0.5)
-        hair.cubicTo(cx + 38, cy - 64, cx + 52, cy - 20, cx + 38, cy + 24 + breathe)
-        hair.cubicTo(cx + 26, cy + 8, cx + 18, cy - 12, cx + 16, cy - 28)
-        hair.cubicTo(cx + 4, cy - 46, cx - 16, cy - 42, cx - 22, cy - 16)
-        hair.cubicTo(cx - 28, cy + 4, cx - 30, cy + 18, cx - 42, cy + 28 + breathe)
-        h_grad = QRadialGradient(cx - 6, cy - 30, 62)
-        h_grad.setColorAt(0.0, QColor(224, 247, 255, 210))
-        h_grad.setColorAt(0.55, QColor(56, 189, 248, 120))
-        h_grad.setColorAt(1.0, QColor(37, 99, 235, 25))
-        p.setBrush(h_grad)
-        p.setPen(QPen(QColor(186, 230, 253, 150), 1.1))
-        p.drawPath(hair)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
 
-        # Luminous faceless head silhouette
-        head_grad = QRadialGradient(cx + 6, cy - 26 + breathe * 0.5, 26)
-        head_grad.setColorAt(0.0, QColor(240, 249, 255, 235))
-        head_grad.setColorAt(0.65, QColor(125, 211, 252, 160))
-        head_grad.setColorAt(1.0, QColor(56, 189, 248, 30))
-        p.setBrush(head_grad)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(int(cx - 19), int(cy - 49 + breathe * 0.5), 38, 46)
+        self._traces = _CircuitTracesWidget()
+        self._traces.setMinimumWidth(64)
+        lay.addWidget(self._traces, 1)
 
-        # Floating mist particles around avatar
-        for idx in range(10):
-            ang = self._phase * 0.6 + idx * 0.628
-            px = cx + (52 + (idx % 3) * 10) * math.cos(ang)
-            py = cy - 8 + (42 + (idx % 2) * 12) * math.sin(ang * 1.1)
-            p.setBrush(QColor(186, 230, 253, 170))
-            p.drawEllipse(int(px), int(py), 3, 3)
+        self.holo_view = QWebEngineView(self)
+        self.holo_view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.holo_view.setStyleSheet("background: transparent;")
+        self.holo_view.page().setBackgroundColor(Qt.GlobalColor.transparent)
+        self.holo_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.holo_view.setMinimumSize(180, 228)
+        self.holo_view.setMaximumSize(340, 420)
+        self.holo_view.loadFinished.connect(self._on_loaded)
+
+        holo_path = Path(__file__).resolve().parents[2] / "penther_hologram.html"
+        self.holo_view.load(QUrl.fromLocalFile(str(holo_path)))
+        lay.addWidget(self.holo_view, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Scale hologram cleanly (~300x380 at 1920x1043 window size)
+        target_h = max(228, min(380, self.height() - 4))
+        target_w = int(target_h * (300.0 / 380.0))
+        self.holo_view.setFixedSize(target_w, target_h)
+
+    def _on_loaded(self, ok: bool):
+        self._ready = ok
+        if ok:
+            self.set_state(self._pending_state)
+
+    def set_state(self, state: str):
+        self._pending_state = state
+        if self._ready:
+            self.holo_view.page().runJavaScript(
+                f"if(window.holo) window.holo.setState({state!r});"
+            )
+
+    def set_level(self, level: float):
+        if self._ready:
+            val = max(0.0, min(1.0, float(level)))
+            self.holo_view.page().runJavaScript(
+                f"if(window.holo) window.holo.setLevel({val:.3f});"
+            )
+
+    def set_active(self, active: bool):
+        self.set_state("thinking" if active else "idle")
 
 
 class IsometricVisualWidget(QWidget):
@@ -221,6 +206,8 @@ class PentherNexusPage(QWidget):
         self._sig.feed_ready.connect(self._render_feed)
         self._sig.ai_reply.connect(self._on_ai_reply)
         self._sig.voice_text.connect(self._submit_text)
+        self._sig.holo_state.connect(self._set_holo_state)
+        self._sig.holo_level.connect(self._set_holo_level)
 
         self._build_ui()
         QTimer.singleShot(400, self.refresh_world_feed)
@@ -464,15 +451,53 @@ class PentherNexusPage(QWidget):
         for item in items:
             self.feed_list.addItem(item)
 
+    def _set_holo_state(self, state: str):
+        if hasattr(self, "neural_core"):
+            self.neural_core.set_state(state)
+
+    def _set_holo_level(self, level: float):
+        if hasattr(self, "neural_core"):
+            self.neural_core.set_level(level)
+
     def _listen_voice(self):
-        self.neural_core.set_active(True)
-        def _worker():
-            txt = self.voice.listen_once() if hasattr(self.voice, "listen_once") else ""
-            if txt:
-                self._sig.voice_text.emit(txt)
-            else:
-                self._sig.ai_reply.emit("માઇકમાંથી અવાજ સંભળાયો નહીં — કૃપા કરીને ફરી બોલો અથવા નીચે લખો.", "Voice")
-        threading.Thread(target=_worker, daemon=True).start()
+        self._sig.holo_state.emit("listening")
+        stop_ev = threading.Event()
+
+        def _mic_meter():
+            try:
+                import numpy as np
+                import sounddevice as sd
+
+                def _cb(indata, frames, time_info, status):
+                    if stop_ev.is_set():
+                        return
+                    rms = float(np.sqrt(np.mean(indata ** 2)))
+                    self._sig.holo_level.emit(min(1.0, rms * 8.0))
+
+                with sd.InputStream(channels=1, samplerate=16000, blocksize=512, callback=_cb):
+                    while not stop_ev.is_set():
+                        stop_ev.wait(0.05)
+            except Exception:
+                pass
+
+        threading.Thread(target=_mic_meter, daemon=True).start()
+
+        if self.voice and hasattr(self.voice, "listen_once"):
+            lang = self.store.state.get("language", "Gujarati-English Mix")
+
+            def _on_done(ok: bool, txt: str):
+                stop_ev.set()
+                self._sig.holo_level.emit(0.0)
+                if ok and txt:
+                    self._sig.voice_text.emit(txt)
+                else:
+                    self._sig.holo_state.emit("idle")
+                    self._sig.ai_reply.emit(txt or "માઇકમાંથી અવાજ સંભળાયો નહીં — ફરી બોલો અથવા નીચે લખો.", "Voice")
+
+            self.voice.listen_once(lang, _on_done)
+        else:
+            stop_ev.set()
+            self._sig.holo_state.emit("idle")
 
     def _submit_text(self, text: str):
         clean = (text or "").strip()
@@ -480,7 +505,7 @@ class PentherNexusPage(QWidget):
             return
         self.input_box.clear()
         self.chat_view.append(f"\nParth: {clean}")
-        self.neural_core.set_active(True)
+        self._sig.holo_state.emit("thinking")
 
         def _worker():
             res = self.brain.process(clean)
@@ -488,7 +513,22 @@ class PentherNexusPage(QWidget):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_ai_reply(self, reply: str, source: str):
-        self.neural_core.set_active(False)
         self.chat_view.append(f"PENTHER ({source}): {reply}")
-        if hasattr(self.voice, "speak"):
-            threading.Thread(target=self.voice.speak, args=(reply[:240],), daemon=True).start()
+        if self.voice and getattr(self.voice, "tts_enabled", False) and reply:
+            def _speak_worker():
+                self._sig.holo_state.emit("speaking")
+                try:
+                    import sys
+                    if sys.platform == "win32":
+                        import win32com.client
+                        speed = float(self.store.state.get("voice_speed", 1.0))
+                        sp = win32com.client.Dispatch("SAPI.SpVoice")
+                        sp.Rate = max(-4, min(4, int((speed - 1.0) * 4)))
+                        sp.Speak(reply[:240])
+                except Exception:
+                    pass
+                finally:
+                    self._sig.holo_state.emit("idle")
+            threading.Thread(target=_speak_worker, daemon=True).start()
+        else:
+            self._sig.holo_state.emit("idle")
