@@ -17,7 +17,8 @@ __pycache__/
 
 # Logs
 *.log
-logs/
+/logs/*
+!/logs/logger.py
 
 # Databases & Vector Stores
 *.db
@@ -45,7 +46,7 @@ Thumbs.db
 .cache/
 build/
 dist/
-tools/
+/tools/
 downloads/*.png
 digital_human/assets/esper_zero_-_neverness_to_everness.glb
 digital_human/assets/uploads_files_4214851_Tessa.glb
