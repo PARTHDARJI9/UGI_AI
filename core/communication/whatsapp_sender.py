@@ -1,25 +1,22 @@
-import pywhatkit
 from logs.logger import logger
-import datetime
+
 
 class WhatsAppSender:
     @staticmethod
-    def send_message(phone_number: str, message: str, wait_time: int = 15):
-        """Sends a WhatsApp message via pywhatkit (opens Chrome)."""
+    def send_message(phone_number: str, message: str, wait_time: int = 15, confirmed: bool = False):
+        """Routes WhatsApp sending through ui/penther_pc/whatsapp.py."""
         try:
-            # Send message instantly (well, in 1 minute to satisfy pywhatkit constraints, or using sendwhatmsg_instantly)
-            logger.info(f"[WhatsApp] Sending message to {phone_number}...")
-            pywhatkit.sendwhatmsg_instantly(
-                phone_no=phone_number,
-                message=message,
-                wait_time=wait_time,
-                tab_close=True,
-                close_time=5
-            )
-            logger.info("[WhatsApp] Message sent successfully.")
-            return "WhatsApp message sent successfully."
+            from ui.penther_pc import whatsapp as wa
+            logger.info(f"[WhatsApp] Routing message for {phone_number} via whatsapp.py...")
+            saved = wa.prepare(phone_number, message)
+            _, phone = wa.lookup(phone_number)
+            if phone or confirmed:
+                wa.send()
+                return f"{saved} ne message mokli didho chhe."
+            return f"{saved} ne message lakhyo chhe. Mokalu?"
         except Exception as e:
             logger.error(f"[WhatsApp] Failed to send message: {e}")
-            return f"Error sending WhatsApp: {e}"
+            return str(e)
+
 
 whatsapp_sender = WhatsAppSender()

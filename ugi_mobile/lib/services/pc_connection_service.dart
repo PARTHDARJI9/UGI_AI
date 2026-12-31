@@ -227,14 +227,6 @@ class PcConnectionService {
     });
   }
 
-  void _scheduleReconnect() {
-    Future.delayed(const Duration(seconds: 10), () {
-      if (_status == DesktopConnectionStatus.error || _status == DesktopConnectionStatus.disconnected) {
-        connect();
-      }
-    });
-  }
-
   void disconnect() {
     _heartbeatTimer?.cancel();
     try {

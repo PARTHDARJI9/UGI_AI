@@ -1,0 +1,148 @@
+"""
+Timed Voice Loop using existing core/wakeword and core/voice:
+wake word -> Gujarati/English STT (stt_engine) -> CoreChatPipeline -> spoken reply.
+Logs exact per-stage duration (ms) for latency optimization.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Callable
+
+from core.pipeline.chat_pipeline import CoreChatPipeline
+from core.voice.stt_engine import stt_engine
+from core.wakeword.wakeword_engine import WakeWordEngine
+from logs.logger import logger
+
+
+class CoreVoiceLoop:
+    """Connects WakeWordEngine -> STTEngine -> CoreChatPipeline -> TTS with per-stage timing."""
+
+    def __init__(
+        self,
+        pipeline: CoreChatPipeline,
+        on_state: Callable[[str], None] | None = None,
+        on_turn: Callable[[str, str], None] | None = None,
+        on_lipsync: Callable[[str, float], None] | None = None,
+        on_lipsync_stop: Callable[[], None] | None = None,
+        speak_fn: Callable[[str], None] | None = None,
+    ):
+        self.pipeline = pipeline
+        self.wakeword = WakeWordEngine()
+        self.on_state = on_state or (lambda _s: None)
+        self.on_turn = on_turn or (lambda _u, _a: None)
+        self.on_lipsync = on_lipsync or (lambda _t, _d: None)
+        self.on_lipsync_stop = on_lipsync_stop or (lambda: None)
+        self.voice_service = None
+        self.speak_fn = speak_fn or self._default_speak
+        self.running = False
+        self._busy = threading.Lock()
+        self.last_timings: dict[str, float] = {}
+
+    def stop_speaking(self):
+        if self.voice_service is not None:
+            try:
+                self.voice_service.stop()
+            except Exception:
+                pass
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self.on_state("idle")
+        self.wakeword.start_listening(self._on_wake)
+        logger.info("[VoiceLoop] Wake-word loop started (state=idle).")
+
+    def stop(self):
+        self.running = False
+        try:
+            self.wakeword.stop_listening()
+        except Exception:
+            pass
+        self.on_state("idle")
+        logger.info("[VoiceLoop] Wake-word loop stopped.")
+
+    def _on_wake(self):
+        if not self.running:
+            return
+        threading.Thread(target=self.run_once, daemon=True).start()
+
+    def run_once(self, stt_callable: Callable[[], str] | None = None) -> dict:
+        """Execute one full wake -> STT -> CoreChatPipeline -> TTS cycle and log timings."""
+        if not self._busy.acquire(blocking=False):
+            return {}
+        t_start = time.perf_counter()
+        self.stop_speaking()
+        try:
+            self.wakeword.pause()
+            self.wakeword.play_acknowledgment_tone()
+
+            # 1. LISTENING (Gujarati / English STT)
+            self.on_state("listening")
+            t_stt0 = time.perf_counter()
+            if stt_callable is not None:
+                transcript = (stt_callable() or "").strip()
+            else:
+                transcript = (stt_engine.listen(timeout=6, phrase_time_limit=8) or "").strip()
+            stt_ms = (time.perf_counter() - t_stt0) * 1000.0
+
+            if not transcript:
+                total_ms = (time.perf_counter() - t_start) * 1000.0
+                self.last_timings = {"stt_ms": round(stt_ms, 1), "understand_ms": 0.0, "action_ms": 0.0, "brain_ms": 0.0, "tts_ms": 0.0, "total_ms": round(total_ms, 1)}
+                logger.info(f"[VoiceLoop] No speech | listen={stt_ms:.1f}ms | total={total_ms:.1f}ms")
+                self.on_state("idle")
+                return self.last_timings
+
+            # 2. THINKING (CoreChatPipeline: Fast local router / ModelRouter -> Tools -> MemoryDB)
+            self.on_state("thinking")
+            t_brain0 = time.perf_counter()
+            res = self.pipeline.process(transcript)
+            reply = (res.get("reply") or "").strip()
+            brain_ms = (time.perf_counter() - t_brain0) * 1000.0
+            timings = res.get("timings") or {}
+            understand_ms = float(timings.get("understand_ms", brain_ms))
+            action_ms = float(timings.get("action_ms", 0.0))
+
+            self.on_turn(transcript, reply)
+
+            # 3. SPEAKING (edge-tts gu-IN-DhwaniNeural + UI LipSync)
+            self.on_state("speaking")
+            t_tts0 = time.perf_counter()
+            if reply:
+                dur = max(1.5, min(18.0, len(reply) / 14.0))
+                self.on_lipsync(reply[:240], dur)
+                self.speak_fn(reply[:240])
+                self.on_lipsync_stop()
+            tts_ms = (time.perf_counter() - t_tts0) * 1000.0
+
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            self.last_timings = {
+                "stt_ms": round(stt_ms, 1),
+                "understand_ms": round(understand_ms, 1),
+                "action_ms": round(action_ms, 1),
+                "brain_ms": round(brain_ms, 1),
+                "tts_ms": round(tts_ms, 1),
+                "total_ms": round(total_ms, 1),
+            }
+            logger.info(
+                f"[VoiceLoop] TIMING | listen={stt_ms:.1f}ms | understand={understand_ms:.1f}ms | action={action_ms:.1f}ms | speak={tts_ms:.1f}ms | total={total_ms:.1f}ms"
+            )
+            self.on_state("idle")
+            return self.last_timings
+        finally:
+            try:
+                if self.running:
+                    self.wakeword.resume()
+            except Exception:
+                pass
+            self._busy.release()
+
+    @staticmethod
+    def _default_speak(text: str):
+        try:
+            from ui.penther_pc import voice as penther_voice
+            penther_voice.speak(text)
+        except Exception:
+            pass

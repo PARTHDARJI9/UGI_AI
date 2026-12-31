@@ -138,16 +138,9 @@ class SentryManager:
 
     @classmethod
     def _trigger_alarm(cls):
-        import pyttsx3
         try:
-            engine = pyttsx3.init()
-            engine.setProperty('rate', 150)
-            
-            # Speak the message 3 times
-            for _ in range(3):
-                engine.say("Enemy tamara PC saame chhe. Enemy tamara PC saame chhe.")
-                
-            engine.runAndWait()
+            from ui.penther_pc import voice as penther_voice
+            penther_voice.speak("Enemy tamara PC saame chhe. Enemy tamara PC saame chhe.")
         except Exception as e:
             logger.error(f"Failed to play alarm TTS: {e}")
 

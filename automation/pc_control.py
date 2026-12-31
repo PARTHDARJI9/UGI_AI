@@ -485,49 +485,17 @@ class PCController:
         return f"Opened Google Maps directions to '{destination}'."
 
     @staticmethod
-    def open_whatsapp_chat(target: str = "", message: str = "") -> str:
-        import json
-        import re
-        import urllib.parse
-
-        raw_target = (target or "").strip()
-        digits = re.sub(r"[^0-9]", "", raw_target)
-
-        # Optional local contacts lookup in data/contacts.json
-        if len(digits) < 8 and raw_target:
-            contacts_path = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                "data",
-                "contacts.json",
-            )
-            if os.path.exists(contacts_path):
-                try:
-                    with open(contacts_path, "r", encoding="utf-8") as f:
-                        contacts = json.load(f)
-                    q = raw_target.lower()
-                    for name, phone in contacts.items():
-                        if q in str(name).lower():
-                            digits = re.sub(r"[^0-9]", "", str(phone))
-                            break
-                except Exception:
-                    pass
-
-        if len(digits) == 10:
-            digits = f"91{digits}"
-
-        encoded_msg = urllib.parse.quote(message.strip()) if message else ""
-        if len(digits) >= 10:
-            url = f"https://web.whatsapp.com/send?phone={digits}"
-            if encoded_msg:
-                url += f"&text={encoded_msg}"
-        else:
-            url = "https://web.whatsapp.com/"
-
+    def open_whatsapp_chat(target: str = "", message: str = "", confirmed: bool = False) -> str:
+        from ui.penther_pc import whatsapp as wa
         try:
-            subprocess.Popen(f'start "" "{url}"', shell=True)
-        except Exception:
-            webbrowser.open(url)
-        return f"Opened WhatsApp chat for '{raw_target or 'Web'}'."
+            saved = wa.prepare(target, message)
+            _, phone = wa.lookup(target)
+            if phone or confirmed:
+                wa.send()
+                return f"{saved} ne message mokli didho chhe."
+            return f"{saved} ne message lakhyo chhe. Mokalu?"
+        except RuntimeError as exc:
+            return str(exc)
 
     @staticmethod
     def system_control(action: str, extra: str = None):

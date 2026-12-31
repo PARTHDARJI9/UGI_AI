@@ -9,21 +9,25 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
+
+_APP_T0 = time.perf_counter()
 
 ROOT_DIR = str(Path(__file__).resolve().parents[1])
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from PySide6.QtCore import QFile, QIODevice, QTimer, QUrl
+import psutil
+from PySide6.QtCore import QEvent, QFile, QIODevice, QTimer, QUrl
 from PySide6.QtGui import QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from ui.penther_pc.ai_brain import AiBrain
-from ui.penther_pc.gesture_engine import GestureEngine
+from core.pipeline.chat_pipeline import CoreChatPipeline
+from logs.logger import logger
 from ui.penther_pc.services import (
     PersistenceService,
     SecurityVaultService,
@@ -75,9 +79,10 @@ class PentherPcWindow(QMainWindow):
         self.store = PersistenceService()
         self.security = SecurityVaultService(self.store)
         self.voice = VoiceService(self.store)
-        self.brain = AiBrain(self.store)
+        self.voice.tts_enabled = True  # Always speak replies in female voice via Python VoiceService
+        self.brain = CoreChatPipeline()
         self.agents = SpecialistAgentsService(self.brain, self.security)
-        self.gesture_engine = GestureEngine()
+        self.gesture_engine = None  # Lazy-loaded only when Gesture AI is started
 
         self.bridge = PentherBridge(
             self.store,
@@ -85,9 +90,14 @@ class PentherPcWindow(QMainWindow):
             self.voice,
             self.security,
             self.agents,
-            self.gesture_engine,
+            None,
             self,
         )
+        self._anim_paused = False
+        self._idle_anim_timer = QTimer(self)
+        self._idle_anim_timer.setInterval(45000)
+        self._idle_anim_timer.timeout.connect(lambda: self._set_animations_paused(True))
+        self._idle_anim_timer.start()
 
         self.view = QWebEngineView(self)
         self.web_page = PentherWebPage(self.view)
@@ -108,6 +118,8 @@ class PentherPcWindow(QMainWindow):
         self.bridge.holo_lipsync.connect(self._js_lipsync)
         self.bridge.holo_stop.connect(self._js_stop)
         self.bridge.mood_signal.connect(self._js_mood)
+        self.bridge.voice_state_signal.connect(self._js_voice_state)
+        self.bridge.voice_turn_signal.connect(self._js_voice_turn)
 
         self._loaded = False
         self.view.loadFinished.connect(self._on_loaded)
@@ -128,6 +140,10 @@ class PentherPcWindow(QMainWindow):
             f.close()
 
         # Migrate legacy tasks / planner / memory into localStorage only if empty
+        from memory.db_manager import db
+        onboarding_done = (db.get_preference("onboarding_done") == "true") or bool(
+            self.store.state.get("onboarding_done")
+        )
         migrated = {
             "tasks": [{"text": str(t), "when": "", "done": False} for t in self.store.state.get("tasks", [])],
             "plan": [{"text": str(p), "when": "", "done": False} for p in self.store.state.get("planner_events", [])],
@@ -172,16 +188,87 @@ class PentherPcWindow(QMainWindow):
           }} catch(e) {{}}
           if (window.holo && !window.holo.__pyHooked) {{
             window.holo.__pyHooked = true;
+            window.__pyVoiceActive = true;
             var origSpeak = window.holo.speak;
             window.holo.speak = function(text, doneCb) {{
-              if (window.__pyVoiceActive) {{ if (doneCb) doneCb(); return; }}
-              if (origSpeak) return origSpeak.call(window.holo, text, doneCb);
+              if (doneCb) doneCb();
+            }};
+          }}
+          if (!{str(onboarding_done).lower()} && !document.getElementById("penther-onboard")) {{
+            var ov = document.createElement("div");
+            ov.id = "penther-onboard";
+            ov.style.cssText = "position:fixed;inset:0;background:rgba(4,9,17,0.88);backdrop-filter:blur(10px);z-index:9999;display:flex;align-items:center;justify-content:center;font-family:inherit;color:#e6f1ff;";
+            ov.innerHTML = '<div style="width:420px;background:#0b1524;border:1px solid #1e3a5f;border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,0.6);">'
+              + '<h2 style="margin:0 0 6px;color:#3cc4ff;font-size:18px;">Welcome to PENTHER</h2>'
+              + '<p style="margin:0 0 14px;color:#93a8c7;font-size:12px;">Quick setup — saved to encrypted memory:</p>'
+              + '<label style="font-size:12px;color:#cbd5e1;">1. Your Name</label>'
+              + '<input id="ob-name" placeholder="e.g. Parth" style="width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid #243b55;background:#07101c;color:#fff;">'
+              + '<label style="font-size:12px;color:#cbd5e1;">2. Avatar Choice</label>'
+              + '<select id="ob-avatar" style="width:100%;margin:4px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid #243b55;background:#07101c;color:#fff;">'
+              + '<option>Hologram Girl</option><option>3D Digital Human</option><option>Cyber Orb</option></select>'
+              + '<label style="font-size:12px;color:#cbd5e1;">3. Preferred Language</label>'
+              + '<select id="ob-lang" style="width:100%;margin:4px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid #243b55;background:#07101c;color:#fff;">'
+              + '<option>Gujarati-English Mix</option><option>Gujarati</option><option>English</option><option>Hindi</option></select>'
+              + '<label style="font-size:12px;color:#cbd5e1;">4. Main Goal</label>'
+              + '<input id="ob-goal" placeholder="e.g. Daily assistant, WhatsApp & coding" style="width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid #243b55;background:#07101c;color:#fff;">'
+              + '<label style="font-size:12px;color:#cbd5e1;">5. Your City</label>'
+              + '<input id="ob-city" placeholder="e.g. Ahmedabad" style="width:100%;box-sizing:border-box;margin:4px 0 14px;padding:8px 10px;border-radius:8px;border:1px solid #243b55;background:#07101c;color:#fff;">'
+              + '<button id="ob-save" style="width:100%;padding:10px;border:none;border-radius:10px;background:#3cc4ff;color:#04101c;font-weight:700;cursor:pointer;">Save & Start PENTHER</button>'
+              + '<div id="ob-err" style="color:#ff5c6c;font-size:11px;margin-top:8px;"></div></div>';
+            document.body.appendChild(ov);
+            document.getElementById("ob-save").onclick = async function() {{
+              var nm = document.getElementById("ob-name").value.trim();
+              if (!nm) {{ document.getElementById("ob-err").textContent = "Please enter your name."; return; }}
+              try {{
+                await window.penther.backend("onboarding.save", {{
+                  name: nm,
+                  avatar: document.getElementById("ob-avatar").value,
+                  language: document.getElementById("ob-lang").value,
+                  goal: document.getElementById("ob-goal").value.trim(),
+                  city: document.getElementById("ob-city").value.trim()
+                }});
+                ov.remove();
+              }} catch (e) {{
+                document.getElementById("ob-err").textContent = e.message;
+              }}
             }};
           }}
         }})();
         """
         self.web_page.runJavaScript(bootstrap_js)
         self._push_stats()
+        try:
+            startup_ms = (time.perf_counter() - _APP_T0) * 1000.0
+            proc = psutil.Process(os.getpid())
+            ram_mb = proc.memory_info().rss / (1024 * 1024)
+            cpu_pct = proc.cpu_percent(interval=None)
+            logger.info(f"[PERF] startup={startup_ms:.1f}ms | idle_ram={ram_mb:.1f}MB | idle_cpu={cpu_pct:.1f}%")
+        except Exception:
+            pass
+
+    def _set_animations_paused(self, paused: bool):
+        if self._anim_paused == paused or not getattr(self, "_loaded", False):
+            return
+        self._anim_paused = paused
+        state_js = "true" if paused else "false"
+        self.web_page.runJavaScript(
+            f"(function(p){{ document.documentElement.style.setProperty('animation-play-state', p?'paused':'running'); "
+            f"if(window.holo&&window.holo.setPaused) window.holo.setPaused(p); }})({state_js});"
+        )
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._set_animations_paused(self.isMinimized())
+        super().changeEvent(event)
+
+    def hideEvent(self, event):
+        self._set_animations_paused(True)
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        self._set_animations_paused(False)
+        self._idle_anim_timer.start()
+        super().showEvent(event)
 
     def _send_response_to_js(self, req_id: str, ok: bool, payload: str):
         if self._loaded:
@@ -207,6 +294,29 @@ class PentherPcWindow(QMainWindow):
                 f"if(window.penther&&window.penther.setMood) window.penther.setMood({json.dumps(name)}, {int(seconds)});"
             )
 
+    def _js_voice_state(self, state: str):
+        if not self._loaded:
+            return
+        labels = {"idle": "Ready", "listening": "Listening…", "thinking": "Thinking…", "speaking": "Speaking"}
+        lbl = labels.get(state, "Ready")
+        mood_map = {"idle": "calm", "listening": "listening", "thinking": "thinking", "speaking": "calm"}
+        m = mood_map.get(state, "calm")
+        self.web_page.runJavaScript(
+            f"if(window.holo) window.holo.setState({json.dumps(state)});"
+            f"var st=document.getElementById('st'); if(st) st.textContent={json.dumps(lbl)};"
+            f"if(window.penther&&window.penther.setMood) window.penther.setMood({json.dumps(m)}, 12);"
+        )
+
+    def _js_voice_turn(self, user_txt: str, reply_txt: str):
+        if not self._loaded:
+            return
+        self.web_page.runJavaScript(
+            f"(function(){{var l=document.getElementById('log');if(!l)return;"
+            f"var u=document.createElement('div');u.className='m u';u.textContent={json.dumps(user_txt)};l.append(u);"
+            f"var a=document.createElement('div');a.className='m ';a.textContent={json.dumps(reply_txt)};l.append(a);"
+            f"l.scrollTop=1e9;}})();"
+        )
+
     def _push_stats(self):
         if not self._loaded:
             return
@@ -220,6 +330,7 @@ class PentherPcWindow(QMainWindow):
 
     def closeEvent(self, event):
         try:
+            self.bridge.voice_loop.stop()
             self.gesture_engine.stop()
         except Exception:
             pass

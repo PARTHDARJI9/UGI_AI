@@ -215,9 +215,6 @@ class VoiceService {
     try {
       if (_speech.isListening) await _speech.stop();
       await _speech.listen(
-        localeId: 'en_IN',
-        listenFor: const Duration(seconds: 60),
-        pauseFor: const Duration(seconds: 5),
         onResult: (result) async {
           if (!_wakeWordEnabled || !_isWakeListening) return;
           if (isWakeWord(result.recognizedWords)) {
@@ -237,6 +234,9 @@ class VoiceService {
           }
         },
         listenOptions: stt.SpeechListenOptions(
+          localeId: 'en_IN',
+          listenFor: const Duration(seconds: 60),
+          pauseFor: const Duration(seconds: 5),
           listenMode: stt.ListenMode.confirmation,
           partialResults: true,
           cancelOnError: false,
@@ -309,9 +309,6 @@ class VoiceService {
 
     try {
       await _speech.listen(
-        localeId: chosenLocale,
-        listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 4),
         onResult: (result) {
           _soundLevel = (_speech.lastSoundLevel * 2).clamp(0.0, 1.0);
           _soundLevelStreamController.add(_soundLevel);
@@ -324,6 +321,9 @@ class VoiceService {
           onResult(normalized, result.finalResult);
         },
         listenOptions: stt.SpeechListenOptions(
+          localeId: chosenLocale,
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 4),
           listenMode: stt.ListenMode.dictation,
           partialResults: true,
           cancelOnError: false,
@@ -337,9 +337,11 @@ class VoiceService {
       // Fallback to en_IN if device does not support selected locale
       try {
         await _speech.listen(
-          localeId: 'en_IN',
-          listenFor: const Duration(seconds: 30),
-          pauseFor: const Duration(seconds: 4),
+          listenOptions: stt.SpeechListenOptions(
+            localeId: 'en_IN',
+            listenFor: const Duration(seconds: 30),
+            pauseFor: const Duration(seconds: 4),
+          ),
           onResult: (result) {
             final normalized = normalizeTranscript(result.recognizedWords);
             _transcriptStreamController.add(normalized);

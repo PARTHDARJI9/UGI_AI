@@ -7,19 +7,48 @@ class ModelRouter:
     Routes AI requests to the appropriate model provider based on task complexity.
     """
     def __init__(self):
-        self.default_provider = settings.get("AI_PROVIDER", "openai").lower()
-        self.fast_model = settings.get("FAST_MODEL", "gpt-3.5-turbo")
-        self.advanced_model = settings.get("ADVANCED_MODEL", "gpt-4o")
-        self.vision_model = settings.get("VISION_MODEL", "gpt-4o")
-        
         self.openai_key = settings.get("OPENAI_API_KEY")
         self.gemini_key = settings.get("GEMINI_API_KEY")
         self.anthropic_key = settings.get("ANTHROPIC_API_KEY")
-        
-        # P1 Ollama Config
+
+        # Default to cloud LLM; start Ollama only if user explicitly chose offline
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
-        self.ollama_model = settings.get("OLLAMA_MODEL", "llama3.2:1b")
-        self.ollama_enabled = settings.get("OLLAMA_ENABLED", "false").lower() == "true"
+        self.ollama_model = settings.get("OLLAMA_MODEL", "qwen2.5:1.5b")
+        user_mode = ""
+        try:
+            from memory.db_manager import db
+            user_mode = (db.get_preference("ai_mode") or "").lower().strip()
+        except Exception:
+            pass
+        self.ollama_enabled = user_mode == "offline"
+
+        if self.ollama_enabled:
+            self.default_provider = "ollama"
+        elif self.gemini_key:
+            self.default_provider = "gemini"
+        elif self.openai_key:
+            self.default_provider = "openai"
+        elif self.anthropic_key:
+            self.default_provider = "anthropic"
+        else:
+            self.default_provider = "openai"
+
+        self.fast_model = settings.get("FAST_MODEL", "gpt-4o-mini" if self.default_provider == "openai" else "gemini-2.0-flash")
+        self.advanced_model = settings.get("ADVANCED_MODEL", "gpt-4o" if self.default_provider == "openai" else "gemini-2.0-flash")
+        self.vision_model = settings.get("VISION_MODEL", self.advanced_model)
+
+    def has_cloud_key(self) -> bool:
+        return bool(self.openai_key or self.gemini_key or self.anthropic_key)
+
+    def available_cloud_providers(self) -> list[str]:
+        out = []
+        if self.openai_key:
+            out.append("openai")
+        if self.gemini_key:
+            out.append("gemini")
+        if self.anthropic_key:
+            out.append("anthropic")
+        return out
 
     async def generate(self, prompt: str, system_prompt: str = "", complexity: str = "advanced", image_b64: str = None, tools: list = None) -> str:
         """

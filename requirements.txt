@@ -9,6 +9,7 @@ sounddevice
 pyttsx3
 PySide6
 pyautogui
+pyperclip
 psutil
 aiohttp
 python-multipart
@@ -16,6 +17,9 @@ opencv-python
 screen-brightness-control
 pygetwindow
 edge-tts
+gTTS
+pygame-ce
+pygame
 openwakeword
 onnxruntime
 selenium

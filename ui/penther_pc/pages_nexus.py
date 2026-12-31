@@ -515,20 +515,15 @@ class PentherNexusPage(QWidget):
     def _on_ai_reply(self, reply: str, source: str):
         self.chat_view.append(f"PENTHER ({source}): {reply}")
         if self.voice and getattr(self.voice, "tts_enabled", False) and reply:
-            def _speak_worker():
-                self._sig.holo_state.emit("speaking")
-                try:
-                    import sys
-                    if sys.platform == "win32":
-                        import win32com.client
-                        speed = float(self.store.state.get("voice_speed", 1.0))
-                        sp = win32com.client.Dispatch("SAPI.SpVoice")
-                        sp.Rate = max(-4, min(4, int((speed - 1.0) * 4)))
-                        sp.Speak(reply[:240])
-                except Exception:
-                    pass
-                finally:
-                    self._sig.holo_state.emit("idle")
-            threading.Thread(target=_speak_worker, daemon=True).start()
+            from ui.penther_pc import voice as penther_voice
+            threading.Thread(
+                target=penther_voice.speak,
+                args=(reply[:240],),
+                kwargs={
+                    "on_start": lambda _t, _s: self._sig.holo_state.emit("speaking"),
+                    "on_end": lambda: self._sig.holo_state.emit("idle"),
+                },
+                daemon=True,
+            ).start()
         else:
             self._sig.holo_state.emit("idle")

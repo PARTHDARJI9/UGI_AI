@@ -371,7 +371,7 @@ class _RadialDialState extends State<RadialDial> with SingleTickerProviderStateM
 
   void _syncAnimation() {
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final tickerActive = TickerMode.of(context);
+    final tickerActive = TickerMode.valuesOf(context).enabled;
     if (!reduceMotion && tickerActive && widget.isActive) {
       if (!_ctrl.isAnimating) _ctrl.repeat();
     } else {

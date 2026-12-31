@@ -424,43 +424,9 @@ class WindowsControlService:
                 return c
         return shutil.which("chrome")
 
-    @staticmethod
-    def parse_whatsapp_command(raw: str) -> tuple[str, str]:
-        """Split 'whatsapp ma niket darji ... and ene mes kar ke hu aavu chu' -> ('niket darji', 'hu aavu chu')."""
-        text = (raw or "").strip()
-        msg_pat = re.compile(
-            r"(?i)(?:\s*(?:,|and|ane|અને)\s+)?\b(?:(?:ene|tene|em|pachi)\s+)*"
-            r"(?:message|mes|msg|kaheje|kahe|kaho|lakhje|lakho|bolje|send(?:\s+message)?|saying)\b"
-            r"(?:\s+kar(?:o|je)?)?(?:\s+ke|\s*:)?\s+(.+)$"
-        )
-        m = msg_pat.search(text)
-        if m:
-            left = text[: m.start()].strip()
-            msg = m.group(1).strip(" .,-:?'\"")
-            contact = WindowsControlService.extract_whatsapp_contact(left)
-            if contact:
-                return contact, msg
-        return WindowsControlService.extract_whatsapp_contact(text), ""
-
-    @staticmethod
-    def extract_whatsapp_contact(raw: str) -> str:
-        """Extract only the contact name from phrases like 'WHATSAPP MA NIKET DARJI NI CHAT KHOLO'."""
-        cleaned = re.sub(
-            r"(?i)\b(whatsapp|web|app|tab|ma|maa|in|on|open|launch|kholo|khol|kholjo|chat|chet|message|msg|ni|nu|na|ne|of|to|for|karo|batav|search|find)\b",
-            " ",
-            raw or "",
-        )
-        cleaned = re.sub(r"(?:વોટ્સએપમાં|વોટ્સએપ|માં|ની|નું|ના|ચેટ|ખોલો|ખોલ)", " ", cleaned)
-        return re.sub(r"\s+", " ", cleaned).strip(" .,-:?'\"")
-
     @classmethod
     def launch_pc_app(cls, app_query: str) -> str:
         q = app_query.strip().lower()
-        if ("whatsapp" in q or "વોટ્સએપ" in q) and len(q.split()) > 1:
-            contact, msg = cls.parse_whatsapp_command(app_query)
-            if contact:
-                return cls.open_whatsapp_chat(contact, msg)
-            q = "whatsapp"
         local = os.path.expandvars("%LOCALAPPDATA%")
         known = {
             "whatsapp": [os.path.join(local, "WhatsApp", "WhatsApp.exe")],
@@ -498,156 +464,29 @@ class WindowsControlService:
         for p in known.get(q, []):
             if os.path.exists(p):
                 subprocess.Popen([p], shell=False)
-                return f"Native PC App ખોલ્યું: {os.path.basename(p)}"
+                return f"Native PC App kholyu chhu: {os.path.basename(p)}"
 
         if q in web_fallbacks:
             tab_kw, url = web_fallbacks[q]
             existing = cls.focus_window_by_keyword(tab_kw, "chrome")
             if existing:
-                return f"Chrome માં પહેલેથી ખુલ્લું '{existing}' સામે લાવ્યો."
+                return f"Chrome ma pehlethi khullu '{existing}' same lavi chhu."
             cexe = cls.find_chrome_exe()
             if cexe:
                 subprocess.Popen([cexe, url], shell=False)
-                return f"PC એપ ન મળી, એટલે Chrome માં {tab_kw} ખોલ્યું."
+                return f"PC app na mali, etle Chrome ma {tab_kw} kholyu chhu."
             webbrowser.open(url)
-            return f"Browser માં {tab_kw} ખોલ્યું."
+            return f"Browser ma {tab_kw} kholyu chhu."
 
         target = app_query.strip()
         try:
             os.startfile(target)
-            return f"Launched {target}"
+            return f"{target} kholyu chhu."
         except Exception:
             cexe = cls.find_chrome_exe()
             url = f"https://www.google.com/search?q={target}"
             subprocess.Popen([cexe, url], shell=False) if cexe else webbrowser.open(url)
-            return f"'{target}' PC એપ ન મળી, એટલે Chrome માં સર્ચ ખોલ્યું."
-
-    @classmethod
-    def _find_real_whatsapp_window(cls) -> str | None:
-        """Find real WhatsApp Desktop or Chrome WhatsApp Web window (never Google Search tabs)."""
-        if not _user32:
-            return None
-        matches: list[tuple[int, str, str]] = []
-
-        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-        def _enum_cb(hwnd, _lparam):
-            if not _user32.IsWindowVisible(hwnd):
-                return True
-            length = _user32.GetWindowTextLengthW(hwnd)
-            if length <= 0:
-                return True
-            buf = ctypes.create_unicode_buffer(length + 1)
-            _user32.GetWindowTextW(hwnd, buf, length + 1)
-            title = buf.value
-            tl = title.lower()
-            if "google search" in tl or "search?q=" in tl:
-                return True
-            pid = wintypes.DWORD()
-            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            proc_name = ""
-            try:
-                proc_name = psutil.Process(pid.value).name().lower()
-            except Exception:
-                pass
-            if "whatsapp" in proc_name or ("whatsapp" in tl and ("chrome" in proc_name or "msedge" in proc_name or tl.strip() == "whatsapp")):
-                matches.append((hwnd, title, proc_name))
-            return True
-
-        _user32.EnumWindows(_enum_cb, 0)
-        if not matches:
-            return None
-        # Prefer native WhatsApp Desktop over browser tab
-        matches.sort(key=lambda x: (0 if "whatsapp" in x[2] else 1))
-        hwnd, title, _ = matches[0]
-        _user32.ShowWindow(hwnd, 9)
-        _user32.SetForegroundWindow(hwnd)
-        return title
-
-    @staticmethod
-    def _set_clipboard(text: str):
-        try:
-            import win32clipboard
-            win32clipboard.OpenClipboard()
-            try:
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
-            finally:
-                win32clipboard.CloseClipboard()
-        except Exception:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"],
-                input=text,
-                text=True,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-
-    @classmethod
-    def open_whatsapp_chat(cls, contact_name: str, message_text: str = "") -> str:
-        """Focus real WhatsApp, search ONLY contact_name, open chat, and optionally send message_text."""
-        import time
-
-        parsed_name, parsed_msg = cls.parse_whatsapp_command(contact_name)
-        name = parsed_name or (contact_name or "").strip()
-        msg = (message_text or parsed_msg or "").strip()
-        if not name:
-            return cls.launch_pc_app("whatsapp")
-
-        focused = cls._find_real_whatsapp_window()
-        if not focused:
-            # Check if Chrome is open with WhatsApp Web in a background tab
-            if cls.focus_window_by_keyword("Google Chrome", "chrome"):
-                try:
-                    import pyautogui
-                    time.sleep(0.35)
-                    pyautogui.hotkey("ctrl", "shift", "a")
-                    time.sleep(0.45)
-                    pyautogui.write("WhatsApp", interval=0.02)
-                    time.sleep(0.45)
-                    pyautogui.press("enter")
-                    time.sleep(0.6)
-                    info_now = cls.get_foreground_window_info()
-                    tl = (info_now.get("title") or "").lower()
-                    if "whatsapp" in tl and "google search" not in tl:
-                        focused = info_now.get("title")
-                except Exception:
-                    pass
-        if not focused:
-            cls.launch_pc_app("whatsapp")
-            time.sleep(2.6)
-            focused = cls._find_real_whatsapp_window()
-        else:
-            time.sleep(0.5)
-
-        try:
-            cls._set_clipboard(name)
-
-            import pyautogui
-            info = cls.get_foreground_window_info()
-            proc = (info.get("process") or "").lower()
-            if "chrome" in proc or "msedge" in proc or "firefox" in proc:
-                pyautogui.hotkey("ctrl", "alt", "/")
-            else:
-                pyautogui.hotkey("ctrl", "f")
-            time.sleep(0.45)
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.press("backspace")
-            time.sleep(0.1)
-            pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.95)
-            pyautogui.press("enter")
-
-            if msg:
-                time.sleep(0.75)
-                cls._set_clipboard(msg)
-                pyautogui.hotkey("ctrl", "v")
-                time.sleep(0.2)
-                pyautogui.press("enter")
-                return f"WhatsApp માં '{name}' ને મેસેજ મોકલી દીધો છે: \"{msg}\""
-
-            return f"WhatsApp માં '{name}' ની ચેટ ખોલી દીધી છે."
-        except Exception as exc:
-            return f"WhatsApp ખોલ્યું, પરંતુ '{name}' શોધવામાં એરર: {exc}"
+            return f"'{target}' PC app na mali, etle Chrome ma search kholyu chhu."
 
     @staticmethod
     def take_screenshot() -> str:
@@ -676,26 +515,46 @@ class WindowsControlService:
 # ==============================================================================
 
 class VoiceService:
+    EDGE_VOICE = "gu-IN-DhwaniNeural"
+
     def __init__(self, store: PersistenceService):
         self.store = store
-        self.tts_enabled = False
+        self.tts_enabled = True
+        self._stop_flag = threading.Event()
 
-    def speak(self, text: str):
-        if not text or not self.tts_enabled or sys.platform != "win32":
+    def stop(self):
+        """Immediately stop any ongoing TTS playback (barge-in when user starts speaking)."""
+        self._stop_flag.set()
+        try:
+            from ui.penther_pc import voice as penther_voice
+            penther_voice.stop()
+        except Exception:
+            pass
+
+    def speak_blocking(self, text: str, on_start=None, on_end=None):
+        """Speak using ui/penther_pc/voice.py female voice."""
+        if not text:
+            if on_end:
+                on_end()
             return
-        speed = float(self.store.state.get("voice_speed", 1.0))
-        rate = max(-4, min(4, int((speed - 1.0) * 4)))
+        self._stop_flag.clear()
+        from ui.penther_pc import voice as penther_voice
+        penther_voice.speak(text, on_start=on_start, on_end=on_end)
 
-        def _run():
-            try:
-                import win32com.client
-                sp = win32com.client.Dispatch("SAPI.SpVoice")
-                sp.Rate = rate
-                sp.Speak(text)
-            except Exception:
-                pass
-
-        threading.Thread(target=_run, daemon=True).start()
+    def speak(self, text: str, on_start=None, on_end=None):
+        if not text or not self.tts_enabled:
+            if on_end:
+                on_end()
+            return
+        self.stop()
+        self._stop_flag.clear()
+        from ui.penther_pc import voice as penther_voice
+        threading.Thread(
+            target=penther_voice.speak,
+            args=(text,),
+            kwargs={"on_start": on_start, "on_end": on_end},
+            daemon=True,
+        ).start()
 
     def listen_once(self, lang_name: str, on_done):
         lang_map = {

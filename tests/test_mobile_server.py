@@ -64,3 +64,20 @@ def test_auth_and_websocket_pairing(mobile_srv):
         msg = ws.receive_json()
         assert msg["type"] == "auth_success"
         assert msg["device_token"]
+
+
+def test_pc_control_endpoints_require_auth(mobile_srv):
+    from pathlib import Path
+    assert not Path("api/pc_control_api.py").exists()
+
+    client = TestClient(mobile_srv.app)
+    for method, path, body in [
+        ("POST", "/api/command", {"pin": "0000", "command": "system", "action": "lock"}),
+        ("POST", "/api/terminal", {"command": "echo hi"}),
+        ("POST", "/api/ios/ask", {"text": "hello"}),
+        ("POST", "/api/register_face", {"image": ""}),
+        ("GET", "/api/screenshot", None),
+        ("POST", "/api/tunnel/start", None),
+    ]:
+        r = client.post(path, json=body) if method == "POST" else client.get(path)
+        assert r.status_code in (401, 403), f"{method} {path} returned {r.status_code}"

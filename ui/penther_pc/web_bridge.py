@@ -15,9 +15,8 @@ import psutil
 from PySide6.QtCore import QObject, Signal, Slot
 
 from core.communication.remote_tunnel import get_tunnel_manager
-from ui.penther_pc.ai_brain import AiBrain
-from ui.penther_pc.file_intel import FileIntelligenceService
-from ui.penther_pc.gesture_engine import GestureEngine
+from core.pipeline.chat_pipeline import CoreChatPipeline
+from core.voice.voice_loop import CoreVoiceLoop
 from ui.penther_pc.services import (
     PersistenceService,
     SecurityVaultService,
@@ -35,26 +34,56 @@ class PentherBridge(QObject):
     holo_lipsync = Signal(str, float)
     holo_stop = Signal()
     mood_signal = Signal(str, int)
+    voice_state_signal = Signal(str)
+    voice_turn_signal = Signal(str, str)
 
     def __init__(
         self,
         store: PersistenceService,
-        brain: AiBrain,
+        brain,
         voice: VoiceService,
         security: SecurityVaultService,
         agents: SpecialistAgentsService,
-        gesture: GestureEngine,
+        gesture=None,
         parent=None,
     ):
         super().__init__(parent)
         self.store = store
-        self.brain = brain
+        self.core_pipeline = brain if isinstance(brain, CoreChatPipeline) else CoreChatPipeline()
+        self.brain = self.core_pipeline
         self.voice = voice
         self.security = security
-        self.agents = agents
-        self.gesture = gesture
-        self.file_intel = FileIntelligenceService()
+        self._agents = agents
+        self._gesture = gesture
+        self._file_intel = None
         self._hybrid_active = False
+        self.voice_loop = CoreVoiceLoop(
+            pipeline=self.core_pipeline,
+            on_state=self.voice_state_signal.emit,
+            on_turn=self.voice_turn_signal.emit,
+            on_lipsync=self.holo_lipsync.emit,
+            on_lipsync_stop=self.holo_stop.emit,
+            speak_fn=self._speak_blocking,
+        )
+        self.voice_loop.voice_service = self.voice
+
+    @property
+    def gesture(self):
+        if self._gesture is None:
+            from ui.penther_pc.gesture_engine import GestureEngine
+            self._gesture = GestureEngine()
+        return self._gesture
+
+    @property
+    def file_intel(self):
+        if self._file_intel is None:
+            from ui.penther_pc.file_intel import FileIntelligenceService
+            self._file_intel = FileIntelligenceService()
+        return self._file_intel
+
+    @property
+    def agents(self):
+        return self._agents
 
     @Slot(str, str, str)
     def invoke(self, req_id: str, action: str, payload_json: str):
@@ -63,9 +92,15 @@ class PentherBridge(QObject):
             try:
                 payload = json.loads(payload_json) if payload_json else {}
                 res = self._dispatch(action, payload)
-                self.response_ready.emit(req_id, True, json.dumps(res, ensure_ascii=False))
+                try:
+                    self.response_ready.emit(req_id, True, json.dumps(res, ensure_ascii=False))
+                except RuntimeError:
+                    pass
             except Exception as exc:
-                self.response_ready.emit(req_id, False, str(exc))
+                try:
+                    self.response_ready.emit(req_id, False, str(exc))
+                except RuntimeError:
+                    pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -74,19 +109,32 @@ class PentherBridge(QObject):
             text = (payload.get("text") or "").strip()
             if not text:
                 return ""
-            res = self.brain.process(text)
+            res = self.core_pipeline.process(text)
             reply = res.get("reply", "")
             if self.voice and getattr(self.voice, "tts_enabled", False) and reply:
-                dur = max(1.5, min(18.0, len(reply) / 14.0))
-                self.holo_lipsync.emit(reply[:240], dur)
-                self._speak_blocking(reply[:240])
-                self.holo_stop.emit()
+                def _on_start(txt, sec):
+                    try:
+                        self.holo_lipsync.emit(txt, float(sec))
+                    except RuntimeError:
+                        pass
+
+                def _on_end():
+                    try:
+                        self.holo_stop.emit()
+                    except RuntimeError:
+                        pass
+
+                self.voice.speak(reply[:240], on_start=_on_start, on_end=_on_end)
             return reply
 
         if action == "voice.toggle":
-            on = bool(payload.get("on", not self.voice.tts_enabled))
+            on = bool(payload.get("on", not self.voice_loop.running))
             self.voice.tts_enabled = on
-            return {"voice_on": on}
+            if on:
+                self.voice_loop.start()
+            else:
+                self.voice_loop.stop()
+            return {"voice_on": on, "timings": self.voice_loop.last_timings}
 
         if action == "vision.analyse":
             img_b64 = (payload.get("image") or "").strip()
@@ -184,25 +232,58 @@ class PentherBridge(QObject):
             self.security.lock()
             return {"unlocked": False}
 
+        if action == "onboarding.status":
+            from memory.db_manager import db
+            done = (db.get_preference("onboarding_done") == "true") or bool(
+                self.store.state.get("onboarding_done")
+            )
+            return {
+                "done": done,
+                "name": db.get_preference("user_name") or self.store.state.get("user_name", ""),
+                "avatar": db.get_preference("avatar_choice") or "Hologram Girl",
+            }
+
+        if action == "onboarding.save":
+            from memory.db_manager import db
+            name = (payload.get("name") or "").strip()
+            if not name:
+                raise ValueError("Please enter your name.")
+            avatar = (payload.get("avatar") or "Hologram Girl").strip()
+            language = (payload.get("language") or "Gujarati-English Mix").strip()
+            goal = (payload.get("goal") or "").strip()
+            city = (payload.get("city") or "").strip()
+
+            db.save_preference("user_name", name)
+            db.save_preference("avatar_choice", avatar)
+            db.save_preference("preferred_language", language)
+            if goal:
+                db.save_preference("primary_goal", goal)
+                db.save_fact(f"User's primary goal with PENTHER: {goal}.")
+            if city:
+                db.save_preference("user_city", city)
+                db.save_fact(f"User's city: {city}.")
+            db.save_fact(f"User's name is {name}. Preferred avatar: {avatar}. Language: {language}.")
+            db.save_preference("onboarding_done", "true")
+
+            self.store.state["onboarding_done"] = True
+            self.store.state["user_name"] = name
+            self.store.state["language"] = language
+            self.store.save()
+            return {"saved": True, "name": name, "avatar": avatar}
+
         if action == "settings.save":
             model = (payload.get("model") or "").strip()
             if model:
-                self.brain.set_model(model)
-            return {"model": self.brain.selected_model}
+                self.core_pipeline.set_model(model)
+                self.store.state["ai_model"] = model
+                self.store.save()
+            return {"model": model or self.core_pipeline.router.ollama_model}
 
         raise NotImplementedError("Not implemented yet")
 
     def _speak_blocking(self, text: str):
-        try:
-            import sys
-            if sys.platform == "win32":
-                import win32com.client
-                speed = float(self.store.state.get("voice_speed", 1.0))
-                sp = win32com.client.Dispatch("SAPI.SpVoice")
-                sp.Rate = max(-4, min(4, int((speed - 1.0) * 4)))
-                sp.Speak(text)
-        except Exception:
-            pass
+        if self.voice:
+            self.voice.speak_blocking(text)
 
     def _analyse_image_b64(self, img_b64: str) -> str:
         raw_b64 = img_b64.split(",", 1)[-1]

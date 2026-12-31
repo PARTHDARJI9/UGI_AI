@@ -1,5 +1,8 @@
-# Environments
+# Environments & Secrets
 .env
+.env.*
+*.key
+*.enc
 .venv
 env/
 venv/
@@ -16,10 +19,18 @@ __pycache__/
 *.log
 logs/
 
-# Databases
+# Databases & Vector Stores
 *.db
+*.sqlite
 *.sqlite3
 ugi_memory.db
+chroma_db/
+ugi_vectordb/
+data/vault/
+
+# Screenshots & Downloads
+downloads/
+docs/*.png
 
 # Scratch / Temp files
 scratch/

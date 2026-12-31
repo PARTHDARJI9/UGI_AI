@@ -429,30 +429,21 @@ class CommandRouter:
                 return f"હા બોસ, Google Maps માં {dest} નો રસ્તો ખોલ્યો છે."
 
         if ("whatsapp" in cleaned_lower or "વોટ્સએપ" in cleaned_lower or "व्हाट्सएप" in cleaned_lower) and any(
-            k in cleaned_lower for k in ["chat", "ચેટ", "send", "મોકલ", "ni ", "ની ", "भेजो"]
+            k in cleaned_lower for k in ["chat", "ચેટ", "send", "મોકલ", "mokal", "msg", "message", "kar", "karo", "ni ", "ની ", "ને ", "भेजो"]
         ):
-            msg = ""
-            quote_m = re.search(r"""['"]([^'"]+)['"]""", raw_text)
-            if quote_m:
-                msg = quote_m.group(1).strip()
-            target = re.sub(
-                r"\b(open|my|whatsapp|and|chat|khol|kholo|send|message|to|ma|ni|ne|on|in|please)\b",
-                " ",
-                raw_text,
-                flags=re.IGNORECASE,
-            )
-            target = re.sub(
-                r"(મારું|મારા|વોટ્સએપ|અને|માં|ની|ને|ચેટ|ખોલો|ખોલ|મેસેજ|મોકલો|મોકલ|खोलो|खोल|व्हाट्सएप|में|की|चैट|भेजो)",
-                " ",
-                target,
-            )
-            if msg:
-                target = target.replace(msg, "").replace("'", "").replace('"', "")
-            target = re.sub(r"\s+", " ", target).strip()
-            PCController.open_whatsapp_chat(target, msg)
-            if target:
-                return f"હા બોસ, WhatsApp માં {target} ની ચેટ ખોલી છે."
-            return "હા બોસ, WhatsApp Web ખોલ્યું છે."
+            from ui.penther_pc import whatsapp as wa
+            parsed = wa.parse(raw_text)
+            if parsed:
+                name, msg = parsed
+                try:
+                    saved = wa.prepare(name, msg)
+                    _, phone = wa.lookup(name)
+                    if phone:
+                        wa.send()
+                        return f"{saved} ne message mokli didho chhe."
+                    return f"{saved} ne message lakhyo chhe. Mokalu?"
+                except RuntimeError as exc:
+                    return str(exc)
 
         # --- 10. WEB SEARCH & YOUTUBE ---
         m_search = re.match(r"^(?:search|google|search for|search google for|search on google|શોધો|શોધ)\s+(.+)$", cleaned_lower, re.IGNORECASE)

@@ -127,27 +127,11 @@ function lipNow(){
   let n=0;while(n<lip.q.length-1&&lip.q[n+1].at<=e)n++;
   return lip.q[n];
 }
-function stopSpeech(){window.speechSynthesis?.cancel();lip=null;ext=null}
+function stopSpeech(){lip=null;ext=null}
 function speak(text,done){
   stopSpeech();state="speaking";
-  const gu=/[\u0A80-\u0AFF]/.test(text),hi=/[\u0900-\u097F]/.test(text);
-  let lang=gu?"gu-IN":hi?"hi-IN":"en-IN",say=text;
-  const voices=window.speechSynthesis?.getVoices()||[];
-  if(gu&&!voices.some(v=>v.lang.startsWith("gu"))){ // no Gujarati voice: read it with a Hindi voice
-    lang="hi-IN";say=text.replace(/[\u0A80-\u0AFF]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x180))}
-  const me=startLip(say);
-  const finish=()=>{if(lip!==me)return;lip=null;state="idle";done?.()};
+  const me=startLip(text);
   me.done=()=>{state="idle";done?.()};
-  if(!window.speechSynthesis)return;
-  const u=new SpeechSynthesisUtterance(say);u.lang=lang;u.rate=.95;
-  const same=voices.filter(v=>v.lang.replace("_","-").startsWith(lang.slice(0,2)));
-  const female=same.find(v=>/female|neerja|swara|dhwani|heera|kalpana|zira|aria|jenny/i.test(v.name));
-  if(female||same[0])u.voice=female||same[0];
-  u.onstart=()=>{if(lip===me){me.voice=true;me.t0=performance.now()}};
-  u.onboundary=e=>{if(lip!==me)return;const v=me.q.find(v=>v.i>=e.charIndex);if(v)me.t0=performance.now()-v.at};
-  u.onend=finish;
-  u.onerror=()=>{me.voice=false}; // no usable voice: let the lips finish on their own
-  speechSynthesis.speak(u);
 }
 let state="idle",level=0,mouth=0,blink=0,next=2,yaw=0,pitch=0,mx=0,my=0,moved=-9;
 let rgb=[60/255,196/255,1];window.holo={speak,stop(){stopSpeech();state="idle"},

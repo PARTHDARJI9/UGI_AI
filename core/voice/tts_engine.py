@@ -254,16 +254,13 @@ class StreamingTTS:
                 threading.Thread(target=_cleanup, args=(temp_file,), daemon=True).start()
 
     def _play_offline_sapi(self, text: str):
-        """Fast offline voice fallback using Windows SAPI."""
+        """Route fallback voice through female voice.speak()."""
         try:
-            import win32com.client
-            import pythoncom
-            pythoncom.CoInitialize()
-            speaker = win32com.client.Dispatch("SAPI.SpVoice")
-            self.state_manager.transition_to(AssistantState.SPEAKING, "Offline SAPI Started")
-            speaker.Speak(text)
+            from ui.penther_pc import voice as penther_voice
+            self.state_manager.transition_to(AssistantState.SPEAKING, "Female Voice Started")
+            penther_voice.speak(text)
         except Exception as e:
-            logger.error(f"[TTS] SAPI fallback failed: {e}")
+            logger.error(f"[TTS] Female voice fallback failed: {e}")
 
     def stop_current_speech(self):
         """Immediately halts any playing audio and clears pending queues (Barge-in)."""

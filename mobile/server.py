@@ -259,7 +259,7 @@ async def get_index():
     return "<h1>UGI Mobile UI Not Found</h1>"
 
 @app.post("/api/register_face")
-async def register_face(req: FaceRegisterRequest):
+async def register_face(req: FaceRegisterRequest, token: str = Depends(verify_jwt)):
     try:
         import base64
         import os
@@ -413,15 +413,13 @@ async def get_history(token: str = Depends(verify_jwt)):
 
 @app.post("/api/ios/ask")
 @limiter.limit("60/minute")
-async def ios_ask_ai(request: Request, req: ChatRequest):
-    """Answer mobile AI chat using local Ollama / AiBrain without requiring OpenAI credits."""
+async def ios_ask_ai(request: Request, req: ChatRequest, token: str = Depends(verify_jwt)):
+    """Answer mobile AI chat using unified CoreChatPipeline (authenticated)."""
     def _run():
-        from ui.penther_pc.services import PersistenceService
-        from ui.penther_pc.ai_brain import AiBrain
-        brain = AiBrain(PersistenceService())
-        return brain.process(req.text)
+        from core.pipeline.chat_pipeline import CoreChatPipeline
+        return CoreChatPipeline().process(req.text)
     res = await asyncio.to_thread(_run)
-    return {"reply": res.get("reply", ""), "source": res.get("source", "Local Brain")}
+    return {"reply": res.get("reply", ""), "source": res.get("source", "core")}
 
 @app.post("/api/chat")
 @limiter.limit("200/minute")
