@@ -87,8 +87,8 @@ header{grid-column:1/4;gap:16px}footer{display:none}
 .cap{color:var(--cy);text-transform:uppercase;letter-spacing:.08em;font-size:13px}
 .core.card{overflow:hidden;padding:20px}.core>.node{width:190px}
 .stage{position:absolute;right:0;top:0;bottom:0;width:58%}.stage #gl{width:94%;height:calc(100% - 30px)}
-#globe{width:170px;height:170px;margin:0 auto 14px;flex:none;fill:none;stroke:var(--cy);stroke-width:.6;opacity:.7;stroke-dasharray:1 4;stroke-linecap:round;animation:spin 40s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
+
+
 .left .tip{font-size:13px;margin:7px 0}.left .gauges{margin-top:12px}.left #acts{min-height:0;margin:10px 0 0}
 .hubbody{flex:1;display:grid;grid-template-columns:200px 1fr;gap:20px;align-items:center;min-height:0}
 #layers{width:100%;max-height:200px;fill:rgba(60,196,255,.1);stroke:var(--cy);stroke-width:1}
@@ -98,3 +98,8 @@ header{grid-column:1/4;gap:16px}footer{display:none}
 #fan{position:fixed;top:76px;bottom:auto;max-height:80vh}
 .paged #view{grid-area:2/1/4/4}
 @media(max-width:1500px){.app{grid-template-columns:270px minmax(0,1fr) 320px}header .date#mood,header .ok{display:none}.hubbody{grid-template-columns:1fr}#layers{display:none}.core>.node{width:150px;padding:10px 12px}}
+
+#globe{width:min(100%,290px);aspect-ratio:1;margin:0 auto;flex:none;cursor:grab;touch-action:none}
+.loc{display:flex;flex-direction:column;gap:4px;padding:12px;margin-bottom:12px;border-radius:16px;border:1px solid var(--line);background:rgba(0,0,0,.22);flex:none}
+.loc strong{font-size:17px}.loc .row{flex-wrap:nowrap;margin-top:6px}.loc .btn{padding:8px 12px;white-space:nowrap}.loc select{padding:8px}.loc option{background:#0b1322}
+.left>.date,.left .gauges{flex:none}

@@ -47,3 +47,7 @@ the UI framework, how each old page works, and your plan. Wait for my OK.
 11. The window must look exactly like `preview/dashboard.png`. Do not rebuild any
     part with native widgets. After building, run the app, take a screenshot,
     compare it with the preview and fix differences.
+
+12. PENTHER World shows the user's location. Allow geolocation in QWebEngine
+    (featurePermissionRequested -> Geolocation). If the PC cannot give a position,
+    the city list in the panel is the fallback. Do not send the location anywhere.

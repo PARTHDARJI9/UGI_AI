@@ -54,6 +54,7 @@ class PentherWebPage(QWebEnginePage):
             QWebEnginePage.Feature.MediaAudioCapture,
             QWebEnginePage.Feature.MediaVideoCapture,
             QWebEnginePage.Feature.MediaAudioVideoCapture,
+            QWebEnginePage.Feature.Geolocation,
         ):
             self.setFeaturePermission(
                 origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
