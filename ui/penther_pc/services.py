@@ -581,11 +581,24 @@ class WindowsControlService:
             time.sleep(0.5)
 
         try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $args[0]", name],
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            # Set Windows clipboard synchronously (supports Unicode/Gujarati)
+            try:
+                import win32clipboard
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(name, win32clipboard.CF_UNICODETEXT)
+                finally:
+                    win32clipboard.CloseClipboard()
+            except Exception:
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"],
+                    input=name,
+                    text=True,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+
             import pyautogui
             info = cls.get_foreground_window_info()
             proc = (info.get("process") or "").lower()
@@ -595,6 +608,8 @@ class WindowsControlService:
                 pyautogui.hotkey("ctrl", "f")
             time.sleep(0.45)
             pyautogui.hotkey("ctrl", "a")
+            pyautogui.press("backspace")
+            time.sleep(0.1)
             pyautogui.hotkey("ctrl", "v")
             time.sleep(0.95)
             pyautogui.press("enter")
