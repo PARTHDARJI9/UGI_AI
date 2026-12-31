@@ -1,327 +1,234 @@
 """
-PENTHER PC — Premium Mobile-Inspired Windows Desktop Application
-Clean, modern macOS/iOS/Linear-inspired PySide6 UI matching the Android PENTHER app.
-Preserves all existing backend services, AI Brain, Gesture AI, Security & Mobile Bridge.
+PENTHER PC — Full-Window Web UI Shell (penther_ui/index.html via QWebEngineView + QWebChannel)
+Preserves all Python backend services (AiBrain, Ollama, Voice, Vision, Gesture,
+8-Agent Specialists, Security Vault, Remote Tunnel, File Intel, Telemetry).
 """
 
-import ctypes
+from __future__ import annotations
+
 import json
 import os
 import sys
+from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (
-    QApplication,
-    QHBoxLayout,
-    QMainWindow,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
-
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = str(Path(__file__).resolve().parents[1])
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+from PySide6.QtCore import QFile, QIODevice, QTimer, QUrl
+from PySide6.QtGui import QIcon
+from PySide6.QtWebChannel import QWebChannel
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import QApplication, QMainWindow
+
 from ui.penther_pc.ai_brain import AiBrain
-from ui.penther_pc.components import (
-    AppHeader,
-    AppSidebar,
-    NotificationBanner,
-    NotificationCenter,
-    ThemeManager,
-)
 from ui.penther_pc.gesture_engine import GestureEngine
-from ui.penther_pc.pages_nexus import PentherNexusPage
-from ui.penther_pc.pages_redesign import (
-    AgentsPage,
-    AutomationPage,
-    DashboardPage,
-    GesturePage,
-    HybridControlPage,
-    VisionPage,
-    VoiceAiPage,
-)
-from ui.penther_pc.pages_redesign_2 import (
-    DesktopRemotePage,
-    FileIntelligencePage,
-    MemoryVaultPage,
-    SecurityVaultPage,
-    SettingsPermissionsPage,
-    SmartPlannerPage,
-    TasksRemindersPage,
-    TelemetryPage,
-)
 from ui.penther_pc.services import (
     PersistenceService,
     SecurityVaultService,
     SpecialistAgentsService,
-    SystemTelemetryService,
     VoiceService,
-    WindowsControlService,
 )
-from ui.penther_pc.theme import FloatingPcAvatar, PcEdgeGlowOverlay, resource_path
+from ui.penther_pc.theme import resource_path
+from ui.penther_pc.web_bridge import PentherBridge, collect_psutil_stats
 
-NAV_ITEMS = [
-    ("🏠", "Dashboard", 0),
-    ("🎙", "Neural Voice AI", 1),
-    ("👁", "Vision Center", 2),
-    ("🖐", "Gesture Control", 3),
-    ("⚡", "Hybrid Control", 4),
-    ("🤖", "Automation Center", 5),
-    ("🧠", "Specialist Agents", 6),
-    ("🔐", "Security & Vault", 7),
-    ("💾", "Memory Vault", 8),
-    ("📅", "Smart Planner", 9),
-    ("✅", "Tasks & Reminders", 10),
-    ("📁", "File Intelligence", 11),
-    ("📡", "Desktop Remote", 12),
-    ("📊", "Live PC Telemetry", 13),
-    ("⚙", "Settings", 14),
-    ("🌌", "PENTHER Nexus", 15),
-]
+
+def _penther_ui_index() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", ROOT_DIR))
+    cand = base / "penther_ui" / "index.html"
+    if cand.is_file():
+        return cand
+    return Path(ROOT_DIR) / "penther_ui" / "index.html"
+
+
+class PentherWebPage(QWebEnginePage):
+    """Grants camera and microphone permissions to penther_ui."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.featurePermissionRequested.connect(self._on_permission)
+
+    def _on_permission(self, origin: QUrl, feature: QWebEnginePage.Feature):
+        if feature in (
+            QWebEnginePage.Feature.MediaAudioCapture,
+            QWebEnginePage.Feature.MediaVideoCapture,
+            QWebEnginePage.Feature.MediaAudioVideoCapture,
+        ):
+            self.setFeaturePermission(
+                origin, feature, QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+            )
 
 
 class PentherPcWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PENTHER — AI Desktop Assistant")
-        self.resize(1366, 780)
-        self.setMinimumSize(1040, 680)
+        self.setWindowTitle("PENTHER")
+        self.resize(1366, 768)
+        self.setMinimumSize(1040, 660)
+
+        icon_ico = resource_path("assets/penther_logo.ico")
+        if os.path.exists(icon_ico):
+            self.setWindowIcon(QIcon(icon_ico))
 
         self.store = PersistenceService()
-        ThemeManager.mode = self.store.state.get("ui_mode", "DARK")
-        ThemeManager.accent_name = self.store.state.get("ui_accent", "Blue / Cyan")
-
         self.security = SecurityVaultService(self.store)
         self.voice = VoiceService(self.store)
         self.brain = AiBrain(self.store)
+        self.agents = SpecialistAgentsService(self.brain, self.security)
         self.gesture_engine = GestureEngine()
-        self.agents = SpecialistAgentsService(self.store, self.security)
 
-        self.icon_ico = resource_path(os.path.join("assets", "penther_logo.ico"))
-        self.icon_png = resource_path(os.path.join("assets", "ugi_logo.png"))
-        icon_path = self.icon_ico if os.path.exists(self.icon_ico) else self.icon_png
-        if os.path.exists(icon_path):
-            self.setWindowIcon(QIcon(icon_path))
+        self.bridge = PentherBridge(
+            self.store,
+            self.brain,
+            self.voice,
+            self.security,
+            self.agents,
+            self.gesture_engine,
+            self,
+        )
 
-        self.last_external_window = {"title": "Desktop", "process": "explorer.exe", "hwnd": 0}
-        self._gpu_cache = SystemTelemetryService.get_gpu_summary()
-        self._notified_keys = set()
-        self._notif_log: list[str] = []
-        self._last_mobile_conn_ts = 0.0
+        self.view = QWebEngineView(self)
+        self.web_page = PentherWebPage(self.view)
+        s = self.web_page.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+        self.view.setPage(self.web_page)
 
-        self.toast = NotificationBanner()
-        self.edge_glow = PcEdgeGlowOverlay()
-        self.floating_avatar = FloatingPcAvatar()
-        self.floating_avatar.quick_command_requested.connect(self._on_avatar_tap)
-        self.floating_avatar.screen_explain_requested.connect(self._explain_screen)
-        self.floating_avatar.automation_requested.connect(lambda: self._switch_page(5))
-        self.floating_avatar.open_main_requested.connect(self._bring_to_front)
-        self.floating_avatar.hide_requested.connect(lambda: self._set_floating_avatar(False))
+        self.channel = QWebChannel(self.web_page)
+        self.channel.registerObject("pyBridge", self.bridge)
+        self.web_page.setWebChannel(self.channel)
 
-        self._build_ui()
-        self._apply_theme_all()
-        self._setup_shortcuts()
-        self._switch_page(0)
+        self.setCentralWidget(self.view)
 
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start(2000)
-        self._tick()
+        self.bridge.response_ready.connect(self._send_response_to_js)
+        self.bridge.holo_lipsync.connect(self._js_lipsync)
+        self.bridge.holo_stop.connect(self._js_stop)
+        self.bridge.mood_signal.connect(self._js_mood)
 
-    def _build_ui(self):
-        central = QWidget()
-        self.setCentralWidget(central)
-        root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        self._loaded = False
+        self.view.loadFinished.connect(self._on_loaded)
+        self.view.load(QUrl.fromLocalFile(str(_penther_ui_index())))
 
-        self.sidebar = AppSidebar(NAV_ITEMS, self.icon_png if os.path.exists(self.icon_png) else "")
-        self.sidebar.nav_selected.connect(self._switch_page)
-        root.addWidget(self.sidebar)
+        self._stat_timer = QTimer(self)
+        self._stat_timer.timeout.connect(self._push_stats)
+        self._stat_timer.start(2000)
 
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(0)
+    def _on_loaded(self, ok: bool):
+        if not ok:
+            return
+        self._loaded = True
+        qwc = ""
+        f = QFile(":/qtwebchannel/qwebchannel.js")
+        if f.open(QIODevice.OpenModeFlag.ReadOnly):
+            qwc = bytes(f.readAll()).decode("utf-8", errors="ignore")
+            f.close()
 
-        self.header = AppHeader()
-        self.header.search_submitted.connect(self._run_global_command)
-        self.header.theme_toggled.connect(self._toggle_theme)
-        self.header.notifications_clicked.connect(self._open_notif_center)
-        self.header.settings_clicked.connect(lambda: self._switch_page(14))
-        right.addWidget(self.header)
+        # Migrate legacy tasks / planner / memory into localStorage only if empty
+        migrated = {
+            "tasks": [{"text": str(t), "when": "", "done": False} for t in self.store.state.get("tasks", [])],
+            "plan": [{"text": str(p), "when": "", "done": False} for p in self.store.state.get("planner_events", [])],
+            "memory": [{"text": str(m), "when": "", "done": False} for m in self.store.state.get("learned_facts", [])],
+        }
 
-        self.stack = QStackedWidget()
-        self.p_dash = DashboardPage(self.store)
-        self.p_voice = VoiceAiPage(self.store, self.voice, self.brain)
-        self.p_vision = VisionPage(self.store)
-        self.p_gesture = GesturePage(self.gesture_engine)
-        self.p_hybrid = HybridControlPage(self.gesture_engine, self.p_voice.start_mic)
-        self.p_auto = AutomationPage(self.store, self._notify)
-        self.p_agents = AgentsPage(self.agents)
-        self.p_sec = SecurityVaultPage(self.store, self.security)
-        self.p_mem = MemoryVaultPage(self.security)
-        self.p_plan = SmartPlannerPage(self.store)
-        self.p_tasks = TasksRemindersPage(self.store, self._notify)
-        self.p_files = FileIntelligencePage()
-        self.p_remote = DesktopRemotePage(self.store)
-        self.p_telem = TelemetryPage()
-        self.p_settings = SettingsPermissionsPage(self.store, self._notify)
-        self.p_nexus = PentherNexusPage(self.store, self.brain, self.voice, self.gesture_engine)
+        bootstrap_js = f"""
+        {qwc}
+        (function() {{
+          window.__pentherPending = {{}};
+          window.__pentherReqSeq = 0;
+          window.__pentherResolve = function(id, ok, payload) {{
+            var p = window.__pentherPending[id];
+            if (!p) return;
+            delete window.__pentherPending[id];
+            if (ok) {{
+              try {{ p.resolve(JSON.parse(payload)); }} catch(e) {{ p.resolve(payload); }}
+            }} else {{
+              p.reject(new Error(payload || "Backend error"));
+            }}
+          }};
+          if (typeof QWebChannel !== "undefined" && typeof qt !== "undefined") {{
+            new QWebChannel(qt.webChannelTransport, function(channel) {{
+              window.__pyBridge = channel.objects.pyBridge;
+              window.penther = window.penther || {{}};
+              window.penther.backend = function(action, payload) {{
+                return new Promise(function(resolve, reject) {{
+                  var id = "r" + (++window.__pentherReqSeq);
+                  window.__pentherPending[id] = {{ resolve: resolve, reject: reject }};
+                  window.__pyBridge.invoke(id, action, JSON.stringify(payload || {{}}));
+                }});
+              }};
+            }});
+          }}
+          var mig = {json.dumps(migrated, ensure_ascii=False)};
+          try {{
+            ["tasks", "plan", "memory"].forEach(function(k) {{
+              if (!localStorage.getItem("penther." + k) && mig[k] && mig[k].length) {{
+                localStorage.setItem("penther." + k, JSON.stringify(mig[k]));
+              }}
+            }});
+          }} catch(e) {{}}
+          if (window.holo && !window.holo.__pyHooked) {{
+            window.holo.__pyHooked = true;
+            var origSpeak = window.holo.speak;
+            window.holo.speak = function(text, doneCb) {{
+              if (window.__pyVoiceActive) {{ if (doneCb) doneCb(); return; }}
+              if (origSpeak) return origSpeak.call(window.holo, text, doneCb);
+            }};
+          }}
+        }})();
+        """
+        self.web_page.runJavaScript(bootstrap_js)
+        self._push_stats()
 
-        self._pages = [
-            self.p_dash, self.p_voice, self.p_vision, self.p_gesture,
-            self.p_hybrid, self.p_auto, self.p_agents, self.p_sec,
-            self.p_mem, self.p_plan, self.p_tasks, self.p_files,
-            self.p_remote, self.p_telem, self.p_settings, self.p_nexus,
-        ]
-        for p in self._pages:
-            self.stack.addWidget(p)
+    def _send_response_to_js(self, req_id: str, ok: bool, payload: str):
+        if self._loaded:
+            self.web_page.runJavaScript(
+                f"if(window.__pentherResolve) window.__pentherResolve({json.dumps(req_id)}, {str(ok).lower()}, {json.dumps(payload)});"
+            )
 
-        self.p_nexus.navigate_requested.connect(self._switch_page)
+    def _js_lipsync(self, text: str, duration: float):
+        if self._loaded:
+            self.web_page.runJavaScript(
+                f"window.__pyVoiceActive=true; if(window.holo&&window.holo.lipsync) window.holo.lipsync({json.dumps(text)}, {duration:.2f});"
+            )
 
-        self.p_dash.navigate_requested.connect(self._switch_page)
-        self.p_dash.command_submitted.connect(self._run_global_command)
-        self.p_voice.brain_action.connect(self._handle_brain_action)
-        self.p_voice.command_done.connect(self.p_dash.refresh_lists)
-        self.p_sec.vault_state_changed.connect(self.p_mem.refresh)
-        self.p_remote.command_requested.connect(self._run_global_command)
-        self.p_settings.theme_changed.connect(self._apply_theme_all)
-        self.p_settings.avatar_toggled.connect(self._set_floating_avatar)
+    def _js_stop(self):
+        if self._loaded:
+            self.web_page.runJavaScript(
+                "window.__pyVoiceActive=false; if(window.holo&&window.holo.stop) window.holo.stop();"
+            )
 
-        right.addWidget(self.stack, 1)
-        root.addLayout(right, 1)
+    def _js_mood(self, name: str, seconds: int):
+        if self._loaded:
+            self.web_page.runJavaScript(
+                f"if(window.penther&&window.penther.setMood) window.penther.setMood({json.dumps(name)}, {int(seconds)});"
+            )
 
-    def _setup_shortcuts(self):
-        for i in range(9):
-            sc = QShortcut(QKeySequence(f"Ctrl+{i+1}"), self)
-            sc.activated.connect(lambda idx=i: self._switch_page(idx))
-        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(self.header.search_in.setFocus)
-
-    def _apply_theme_all(self):
-        self.setStyleSheet(ThemeManager.build_qss())
-        self.sidebar.apply_theme()
-        self.header.apply_theme()
-        for p in self._pages:
-            p.apply_theme()
-            for child in p.findChildren(QWidget):
-                if hasattr(child, "apply_theme"):
-                    child.apply_theme()
-
-    def _toggle_theme(self):
-        ThemeManager.mode = "LIGHT" if ThemeManager.mode == "DARK" else "DARK"
-        self.store.state["ui_mode"] = ThemeManager.mode
-        self.store.save()
-        self._apply_theme_all()
-
-    def _switch_page(self, idx: int):
-        if 0 <= idx < self.stack.count():
-            self.stack.setCurrentIndex(idx)
-            self.sidebar.set_active(idx)
-            self.header.lbl_title.setText(NAV_ITEMS[idx][1])
-            if idx == 0:
-                self.p_dash.refresh_lists()
-            elif idx == 8:
-                self.p_mem.refresh()
-
-    def _notify(self, title: str, msg: str):
-        self._notif_log.insert(0, f"{title}: {msg}")
-        del self._notif_log[30:]
-        if self.store.state.get("smart_notify", True):
-            self.toast.show_toast(title, msg)
-
-    def _open_notif_center(self):
-        NotificationCenter(self._notif_log, self).exec()
-
-    def _set_floating_avatar(self, on: bool):
-        if on:
-            self.floating_avatar.show()
-            self._notify("AI Avatar", "Floating AI Avatar enabled across Windows.")
-        else:
-            self.floating_avatar.hide()
-
-    def _on_avatar_tap(self):
-        self.edge_glow.flash(2200)
-        self._bring_to_front()
-        self._switch_page(1)
-        self.p_voice.chat.input.setFocus()
-
-    def _bring_to_front(self):
-        self.showNormal()
-        self.activateWindow()
-        self.raise_()
-
-    def _explain_screen(self):
-        g = WindowsControlService.build_screen_guidance(self.last_external_window)
-        self.p_vision.show_screen_guidance(g)
-        self._switch_page(2)
-        self._notify("Screen Understanding", g.splitlines()[0])
-
-    def _run_global_command(self, cmd: str):
-        self._switch_page(1)
-        self.p_voice.process_command(cmd)
-
-    def _handle_brain_action(self, action: str):
-        if action == "start_gesture":
-            self._switch_page(3)
-            if not self.gesture_engine.active:
-                self.p_gesture.toggle_start()
-        elif action == "stop_gesture":
-            if self.gesture_engine.active:
-                self.p_gesture.toggle_start()
-        elif action == "hybrid_click":
-            self.gesture_engine.hybrid_click()
-        elif action == "open_file_intel":
-            self._switch_page(11)
-        elif action == "screen_ai":
-            self._explain_screen()
-
-    def _tick(self):
-        info = WindowsControlService.get_foreground_window_info()
-        proc = info.get("process", "").lower()
-        if "python" not in proc and "penther" not in proc and "penther" not in info.get("title", "").lower():
-            self.last_external_window = info
-
-        snap = SystemTelemetryService.snapshot()
-        self.p_dash.update_telemetry(snap, self._gpu_cache)
-        self.p_telem.update_stats(snap, refresh_procs=(self.stack.currentIndex() == 13))
-
-        bat = snap["battery_pct"]
-        if bat is not None and bat < 20 and not snap["battery_charging"] and "bat_low" not in self._notified_keys:
-            self._notified_keys.add("bat_low")
-            self._notify("Low Battery", f"Laptop battery is at {bat}%.")
-        elif bat is not None and bat >= 25:
-            self._notified_keys.discard("bat_low")
-
+    def _push_stats(self):
+        if not self._loaded:
+            return
         try:
-            conn_file = os.path.join(os.path.expanduser("~"), ".penther_pc", "last_connected.json")
-            if os.path.exists(conn_file):
-                with open(conn_file, "r", encoding="utf-8") as cf:
-                    cdata = json.load(cf)
-                ts = float(cdata.get("ts", 0.0))
-                if ts > self._last_mobile_conn_ts and self._last_mobile_conn_ts > 0:
-                    self._notify("Connection Successful", f"{cdata.get('device', 'PENTHER Mobile')} connected!")
-                self._last_mobile_conn_ts = max(self._last_mobile_conn_ts, ts)
+            st = collect_psutil_stats()
+            self.web_page.runJavaScript(
+                f"if(window.penther&&window.penther.setStats) window.penther.setStats({json.dumps(st)});"
+            )
         except Exception:
             pass
 
     def closeEvent(self, event):
-        self.gesture_engine.stop()
+        try:
+            self.gesture_engine.stop()
+        except Exception:
+            pass
+        self.store.save()
         super().closeEvent(event)
 
 
 def main():
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PENTHER.PC.CommandCenter.1.0")
-        except Exception:
-            pass
     app = QApplication(sys.argv)
-    ico = resource_path(os.path.join("assets", "penther_logo.ico"))
-    if os.path.exists(ico):
-        app.setWindowIcon(QIcon(ico))
+    app.setApplicationName("PENTHER")
     win = PentherPcWindow()
     win.show()
     sys.exit(app.exec())

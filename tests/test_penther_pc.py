@@ -105,3 +105,35 @@ def test_personalities_memory_tools_and_web_agent(tmp_path: Path):
             assert WindowsControlService.launch_pc_app("WHATSAPP MA NIKET DARJI NI CHAT") == "OK_DIRECT"
             mock_wa2.assert_called_once_with("NIKET DARJI")
             assert WindowsControlService.extract_whatsapp_contact("WHATSAPP MA NIKET DARJI NI CHAT KHOLO") == "NIKET DARJI"
+
+
+def test_web_bridge_actions(tmp_path: Path):
+    import pytest
+    from ui.penther_pc.gesture_engine import GestureEngine
+    from ui.penther_pc.services import SpecialistAgentsService, VoiceService
+    from ui.penther_pc.web_bridge import PentherBridge
+
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ), patch("ui.penther_pc.services.VAULT_FILE", tmp_path / "vault.enc"):
+        store = PersistenceService()
+        sec = SecurityVaultService(store)
+        voice = VoiceService(store)
+        brain = AiBrain(store)
+        brain.set_model("Offline Local Brain")
+        agents = SpecialistAgentsService(brain, sec)
+        bridge = PentherBridge(store, brain, voice, sec, agents, GestureEngine())
+
+        assert "15" in bridge._dispatch("chat", {"text": "10 + 5"})
+        assert bridge._dispatch("voice.toggle", {"on": True})["voice_on"] is True
+        assert len(bridge._dispatch("gesture.list", {})) >= 4
+        assert len(bridge._dispatch("automation.list", {})) >= 1
+        assert bridge._dispatch("remote.status", {})["port"] == 8083
+        assert "cpu_percent" in bridge._dispatch("telemetry.get", {})
+        assert bridge._dispatch("vault.unlock", {"pin": "2468"})["unlocked"] is True
+        assert bridge._dispatch("vault.lock", {})["unlocked"] is False
+        assert bridge._dispatch("settings.save", {"model": "Ollama (Local Free AI)"})["model"] == "Ollama (Local Free AI)"
+        with pytest.raises(PermissionError):
+            bridge._dispatch("automation.run", {"command": "rm -rf /"})
+        with pytest.raises(NotImplementedError):
+            bridge._dispatch("unknown.action", {})

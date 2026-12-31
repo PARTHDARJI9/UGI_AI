@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PENTHER</title><link rel="stylesheet" href="style.css"></head><body>
+<div class="app">
+<header><div class="brand">PENT<em>HER</em></div><div id="page">Dashboard</div>
+<input id="search" placeholder="Search pages or type a command (Ctrl+K)" aria-label="Search"><span class="tools" aria-label="Hologram colour"></span><span id="clock"></span><button type="button" class="btn" id="home" data-go="Dashboard">Dashboard</button><button type="button" class="btn main" id="menu">☰ Menu</button><span id="mood" class="date"></span><span class="ok">● AI Online</span></header>
+<section class="card left"><h2 class="cap">PENTHER World</h2>
+<svg id="globe" viewBox="-60 -60 120 120" aria-hidden="true"><circle r="54"/><ellipse rx="20" ry="54"/><ellipse rx="40" ry="54"/><ellipse rx="54" ry="18"/><ellipse rx="54" ry="38"/></svg>
+<div class="date" id="date"></div><h2>Three things for you today</h2>
+<p class="tip">Ollama Local AI (qwen2.5:1.5b) is ready on your PC.</p>
+<p class="tip">Ask PENTHER in Gujarati, Hindi or English.</p>
+<p class="tip">Open every page from the Menu button.</p>
+<div class="gauges"><div class="g" id="g-cpu"><div><b>—</b>CPU</div></div><div class="g" id="g-ram"><div><b>—</b>RAM</div></div><div class="g" id="g-disk"><div><b>—</b>Disk</div></div></div>
+<div class="date" id="statnote">App sathe jodsho etle sacha aankda dekhashe.</div><ul id="acts"></ul></section>
+<main class="core card"><h2 class="cap">Neural Core</h2><svg id="wires" aria-hidden="true"></svg>
+<button class="node" data-go="Memory Vault" style="--c:#3cc4ff;left:22px;top:18%"><svg class="i" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.600 3 8 3s8-1.300 8-3"/></svg> Memory</button>
+<button class="node" data-go="Specialist Agents" style="--c:#2fd7a0;left:22px;top:38%"><svg class="i" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg> Skills</button>
+<button class="node" data-go="Character" style="--c:#ff5c7a;left:22px;top:58%"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.500 2 4 2 4-2 4-2M9 9v1M15 9v1"/></svg> Character</button>
+<button class="node" data-go="Settings" style="--c:#9fb2cc;left:22px;top:78%"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg> Setting</button>
+<div class="stage"><canvas id="fx" aria-hidden="true"></canvas><canvas id="gl" aria-label="PENTHER hologram"></canvas><div id="st">Ready</div></div></main>
+<section class="card hub2"><div class="row"><button class="btn main" type="button">Visual Hub</button><button class="btn" type="button" data-go="Gesture Control">Gesture</button></div>
+<div class="hubbody"><svg id="layers" viewBox="0 0 160 150" aria-hidden="true"><path d="M80 10l70 28-70 28-70-28z"/><path d="M80 50l70 28-70 28-70-28z"/><path d="M80 90l70 28-70 28-70-28z"/></svg>
+<div class="ask"><h2>What do you want to see?</h2><button>Explain how AI and LLM agents work</button><button>Show today's top tech and India news</button><button>Explain my PC performance and health</button><button>Plan my productive day step by step</button></div></div></section>
+<section class="card chat"><div class="row tabs"><button class="btn main" type="button" id="tab-v">Voice</button><button class="btn" type="button" id="tab-n">Notes</button></div>
+<div id="log" aria-live="polite"><div class="m">બોલો Parth! ગમે તે પૂછો, હું તૈયાર છું.</div></div>
+<textarea id="notes" hidden placeholder="Tamari notes lakho…" aria-label="Notes"></textarea>
+<form id="f"><button type="button" class="round" id="mic" aria-label="Microphone"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><input id="q" placeholder="Ask PENTHER anything…" aria-label="Message" autocomplete="off"><button class="round send" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form></section>
+<main id="view"></main><div id="mini" aria-hidden="true"></div>
+<footer><div id="fan"></div><nav class="dock" id="dock"></nav></footer>
+</div>
+<script src="assets/girl.js"></script>
+<script src="hologram.js"></script>
+<script src="dashboard.js"></script>
+<script src="pages.js"></script>
+<script src="layout.js"></script>
+</body></html>
