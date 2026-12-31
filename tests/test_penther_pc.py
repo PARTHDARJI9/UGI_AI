@@ -129,7 +129,7 @@ def test_web_bridge_actions(tmp_path: Path):
         assert len(bridge._dispatch("gesture.list", {})) >= 4
         assert len(bridge._dispatch("automation.list", {})) >= 1
         assert bridge._dispatch("remote.status", {})["port"] == 8083
-        assert "cpu_percent" in bridge._dispatch("telemetry.get", {})
+        assert "cpu" in bridge._dispatch("telemetry.get", {})
         assert bridge._dispatch("vault.unlock", {"pin": "2468"})["unlocked"] is True
         assert bridge._dispatch("vault.lock", {})["unlocked"] is False
         assert bridge._dispatch("settings.save", {"model": "Ollama (Local Free AI)"})["model"] == "Ollama (Local Free AI)"

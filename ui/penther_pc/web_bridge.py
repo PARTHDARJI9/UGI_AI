@@ -166,7 +166,7 @@ class PentherBridge(QObject):
             return res
 
         if action == "telemetry.get":
-            return SystemTelemetryService.collect()
+            return SystemTelemetryService.snapshot()
 
         if action == "vault.unlock":
             pin = (payload.get("pin") or "").strip()
