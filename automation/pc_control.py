@@ -489,8 +489,7 @@ class PCController:
         from ui.penther_pc import whatsapp as wa
         try:
             saved = wa.prepare(target, message)
-            _, phone = wa.lookup(target)
-            if phone or confirmed:
+            if confirmed:
                 wa.send()
                 return f"{saved} ne message mokli didho chhe."
             return f"{saved} ne message lakhyo chhe. Mokalu?"

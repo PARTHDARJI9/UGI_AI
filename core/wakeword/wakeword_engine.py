@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import wave
 import threading
@@ -29,10 +30,11 @@ class WakeWordEngine:
         phonetic_map = {
             "ugi": ["ugi", "yuji", "you gi", "a yuji", "yugi", "u g i", "u.g.i", "yogi"],
             "hey ugi": ["hey ugi", "hello ugi", "hi ugi", "ok ugi", "are ugi", "arre ugi", "hey yogi"],
-            "jarvis": ["jarvis", "a jarvis", "jarvis sun"]
+            "jarvis": ["jarvis", "a jarvis", "jarvis sun"],
+            "penther": ["penther", "panther", "panthar", "panter", "hey penther", "hey panther", "hey panthar", "ok penther", "પેન્થર", "હે પેન્થર"],
         }
-        
-        self.wake_patterns = []
+
+        self.wake_patterns = list(phonetic_map["penther"])
         for word in settings.WAKE_WORDS:
             self.wake_patterns.append(word)
             if word in phonetic_map:
@@ -92,6 +94,7 @@ class WakeWordEngine:
         speech_buffer = []
         is_speaking = False
         silence_chunks = 0
+        consecutive_errors = 0
 
         while self._is_listening:
             if self._is_paused:
@@ -100,13 +103,11 @@ class WakeWordEngine:
 
             try:
                 with sd.InputStream(samplerate=self.rate, channels=1, dtype='int16', blocksize=self.chunk) as stream:
-                    logger.info("[WakeWordEngine] Microphone audio stream opened successfully.")
-                    while self._is_listening:
-                        if self._is_paused:
-                            time.sleep(0.05)
-                            continue
-
+                    if not getattr(sys.stdout, "closed", False):
+                        logger.info("[WakeWordEngine] Microphone audio stream opened successfully.")
+                    while self._is_listening and not self._is_paused:
                         pcm, overflowed = stream.read(self.chunk)
+                        consecutive_errors = 0
                         audio_chunk = pcm.flatten()
 
                         # Fast integer-based RMS calculation to reduce CPU usage
@@ -144,8 +145,14 @@ class WakeWordEngine:
                                 silence_chunks = 0
 
             except Exception as e:
-                logger.error(f"[WakeWordEngine] Microphone stream error: {e}. Retrying in 2 seconds...")
-                time.sleep(2)
+                consecutive_errors += 1
+                delay = min(16.0, 2.0 * (2 ** min(consecutive_errors - 1, 3)))
+                if consecutive_errors == 1 and self._is_listening and not getattr(sys.stdout, "closed", False):
+                    try:
+                        logger.error(f"[WakeWordEngine] Microphone stream unavailable ({e}). Retrying with backoff.")
+                    except ValueError:
+                        pass
+                time.sleep(delay)
 
     def _evaluate_wake_audio(self, raw_audio_pcm: np.ndarray) -> Optional[str]:
         """Auto-amplifies and transcribes the audio burst to check for wake words."""
@@ -156,7 +163,9 @@ class WakeWordEngine:
                 gain = 25000.0 / max_amp
                 raw_audio_pcm = np.clip(raw_audio_pcm * gain, -32768, 32767).astype(np.int16)
 
-            temp_wav = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ww_temp.wav")
+            import tempfile
+            fd, temp_wav = tempfile.mkstemp(suffix=".wav")
+            os.close(fd)
             with wave.open(temp_wav, "wb") as wf:
                 wf.setnchannels(1)
                 wf.setsampwidth(2)

@@ -78,6 +78,9 @@ def test_web_agent_and_whatsapp_parser():
     assert clean == "Hello World"
 
     assert wa.parse("whatsapp par niket darji ne msg karo ke hu 5 minit ma avu") == ("niket darji", "hu 5 minit ma avu")
+    assert wa.parse("whatsapp ma niket darji ne message mokal ke hu 5 minit ma avu") == ("niket darji", "hu 5 minit ma avu")
+    assert wa.parse("niket darji ne whatsapp kar ke hu 5 minit ma avu") == ("niket darji", "hu 5 minit ma avu")
+    assert wa.parse("niket darji ne message મોકલ કે હું 5 મિનિટમાં આવું") == ("niket darji", "હું 5 મિનિટમાં આવું")
     assert wa.parse("niket darji ne msg moklo ke hu avu chhu") == ("niket darji", "hu avu chhu")
     assert wa.lookup("niket") == ("Niket Darji", "")
     assert wa.lookup("નિકેત દરજી") == ("Niket Darji", "")
@@ -192,14 +195,17 @@ def test_whatsapp_phrases_confirmation_and_mocked_sending():
         mock_send.assert_called_once()
         assert "mokli didho" in res_yes["reply"].lower()
 
-    # 2. Phone number present -> prepare() + send() right away
+    # 2. Phone number present -> STILL wait for user's "ha" before calling wa.send()
     with patch.object(wa, "prepare", return_value="Niket Darji") as mock_prep, \
          patch.object(wa, "lookup", return_value=("Niket Darji", "+919999999999")), \
          patch.object(wa, "send") as mock_send:
         res = pipe.process("whatsapp par niket darji ne msg karo ke hu 5 minit ma avu")
         mock_prep.assert_called_once_with("niket darji", "hu 5 minit ma avu")
+        mock_send.assert_not_called()
+        assert res["reply"] == "Niket Darji ne message lakhyo chhe. Mokalu?"
+        res_ha = pipe.process("ha")
         mock_send.assert_called_once()
-        assert "mokli didho" in res["reply"].lower()
+        assert "mokli didho" in res_ha["reply"].lower()
 
     # 3. RuntimeError surfaced in chat
     with patch.object(wa, "prepare", side_effect=RuntimeError("WhatsApp window khuli nahi")):
@@ -237,12 +243,345 @@ def test_fast_local_commands_voice_and_confirmations(tmp_path: Path):
         assert "ha/na" in r_del["reply"].lower()
         pipe.process("na")
 
-        r_term = pipe.process("run terminal echo hi")
+        r_term = pipe.process("run terminal whoami")
+        assert "exact command: `whoami`" in r_term["reply"].lower()
         assert "ha/na" in r_term["reply"].lower()
         pipe.process("na")
+
+        r_chain = pipe.process("run terminal whoami && dir")
+        assert r_chain["action"] == "blocked"
 
         # VoiceService uses gu-IN-DhwaniNeural and supports barge-in stop()
         vs = VoiceService(PersistenceService())
         assert vs.EDGE_VOICE == "gu-IN-DhwaniNeural"
         vs.stop()
         assert vs._stop_flag.is_set()
+
+
+def test_screen_understanding_and_dashboard_sync(tmp_path: Path):
+    from unittest.mock import AsyncMock
+    from ui.penther_pc.services import SpecialistAgentsService, VoiceService
+    from ui.penther_pc.web_bridge import PentherBridge
+
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        sec = SecurityVaultService(store)
+        pipe = CoreChatPipeline()
+        pipe.router.generate = AsyncMock(return_value="Tamari screen par VS Code khullyu chhe.")
+        res = pipe.process("mari screen par su chhe")
+        assert res["action"] == "screen_understand"
+        assert "VS Code" in res["reply"]
+
+        bridge = PentherBridge(store, pipe, VoiceService(store), sec, SpecialistAgentsService(pipe, sec))
+        bridge._dispatch("memory.add", {"text": "Favorite color is cyan"})
+        bridge._dispatch("tasks.save", {"items": [{"text": "Call Niket", "when": "", "done": False}]})
+        sync = bridge._dispatch("dashboard.sync", {})
+        assert any("Favorite color is cyan" in m["text"] for m in sync["memory"])
+        assert sync["tasks"][0]["text"] == "Call Niket"
+        assert "whatsapp_chat" in sync["skills"]
+        assert "provider" in sync["settings"]
+
+
+def test_pilot_mode_click_esc_stop_and_password_guard():
+    from unittest.mock import AsyncMock
+    from core.automation.pilot import PilotEngine
+
+    pe = PilotEngine()
+    fake_els = [
+        {"type": "Button", "name": "Equals", "x": 100, "y": 200, "password": False},
+        {"type": "Button", "name": "Send", "x": 150, "y": 200, "password": False},
+    ]
+    with patch.object(pe, "inspect_active_window", return_value=fake_els), \
+         patch("pyautogui.moveTo") as mock_move, \
+         patch("pyautogui.click") as mock_click:
+        out = pe.run_task("pilot click Equals")
+        assert "Equals" in out
+        mock_move.assert_called_once()
+        mock_click.assert_called_once_with(100, 200)
+
+    # Password box guard
+    with patch.object(pe, "inspect_active_window", return_value=[{"type": "Edit", "name": "Pass", "x": 10, "y": 10, "password": True}]):
+        out_pwd = pe.run_task("pilot type secret123")
+        assert "password" in out_pwd.lower()
+
+    # Esc emergency stop
+    with patch.object(pe, "check_emergency_stop", side_effect=RuntimeError("Esc dabavta Pilot Mode turant stop kari didhu chhu.")):
+        out_esc = pe.run_task("pilot click Equals")
+        assert "esc" in out_esc.lower()
+
+    # Sensitive action guard via AI planner
+    pipe = CoreChatPipeline()
+    pipe.router.generate = AsyncMock(return_value='{"action":"click","target":"Send","text":""}')
+    with patch("core.automation.pilot.PilotEngine.inspect_active_window", return_value=fake_els):
+        res = pipe.process("pilot mode click send")
+        assert res["action"] == "pilot_run"
+        assert "ha/na" in res["reply"].lower()
+
+    stop_res = pipe.process("pilot stop")
+    assert stop_res["action"] == "pilot_stop"
+
+
+def test_weather_news_morning_brief_routines_and_pc_care(tmp_path: Path):
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        pipe = CoreChatPipeline()
+        with patch("core.services.daily_assistant.get_weather", return_value="Ahmedabad ma hal 28°C (Clear), humidity 40% chhe."), \
+             patch("core.services.daily_assistant.get_news", return_value=["Headline 1", "Headline 2"]):
+            rw = pipe.process("weather in Ahmedabad")
+            assert rw["action"] == "weather"
+            assert "28°C" in rw["reply"]
+
+            rn = pipe.process("top news")
+            assert rn["action"] == "news"
+            assert "Headline 1" in rn["reply"]
+
+            rb = pipe.process("morning brief")
+            assert rb["action"] == "morning_brief"
+            assert "Ahmedabad" in rb["reply"] and "Headline 1" in rb["reply"]
+
+        rp = pipe.process("pc care")
+        assert rp["action"] == "pc_care"
+        assert "CPU" in rp["reply"] and "RAM" in rp["reply"]
+
+        rc = pipe.process("clean temp")
+        assert "ha/na" in rc["reply"].lower()
+        assert "cancel" in pipe.process("na")["reply"].lower()
+
+        # Save & run a custom routine
+        rs = pipe.process("routine movie time: volume down, mute")
+        assert rs["action"] == "routine_save"
+        with patch("ui.penther_pc.services.WindowsControlService.send_media_key") as mock_key:
+            rr = pipe.process("movie time")
+            assert rr["action"] == "routine_run"
+            assert mock_key.call_count == 2
+
+
+def test_security_fail_closed_voice_and_offline_sapi_stability(tmp_path: Path):
+    import asyncio
+    import io
+    from core.pipeline.chat_pipeline import _run_async
+    from core.voice.voice_biometrics import VoiceAuthenticator
+    from ui.penther_pc import voice as penther_voice
+
+    # 1. Fail-closed voice verification (no model/profile -> False, error -> False)
+    va = VoiceAuthenticator()
+    va.model = None
+    va.owner_embedding = None
+    assert va.verify_audio(io.BytesIO(b"fake")) is False
+
+    va.model = object()
+    va.owner_embedding = object()
+    assert va.verify_audio(io.BytesIO(b"corrupt")) is False
+
+    # Manual PIN fallback works with SecurityVaultService PIN
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        SecurityVaultService(store).set_master_pin("4826")
+        assert VoiceAuthenticator.verify_manual_pin("4826") is True
+        assert VoiceAuthenticator.verify_manual_pin("0000") is False
+
+    # 2. Offline SAPI fallback runs when edge-tts and gTTS fail
+    with patch("ui.penther_pc.voice.edge_tts.Communicate", side_effect=RuntimeError("offline")), \
+         patch("gtts.gTTS", side_effect=RuntimeError("offline")), \
+         patch("ui.penther_pc.voice._speak_sapi_offline", return_value=True) as mock_sapi:
+        ended = []
+        penther_voice.speak("Namaste", on_end=lambda: ended.append(True))
+        mock_sapi.assert_called_once()
+        assert ended == [True]
+
+    # 3. _run_async works even inside an already-running event loop
+    async def _inner():
+        async def _val():
+            return 42
+        return _run_async(_val())
+
+    assert asyncio.run(_inner()) == 42
+
+
+def test_command_allowlist_rate_limit_and_portaudio_backoff(tmp_path: Path):
+    from core.voice.voice_biometrics import VoiceAuthenticator
+    from core.wakeword.wakeword_engine import WakeWordEngine
+
+    pipe = CoreChatPipeline()
+    # 1. python -c, git -c alias, shutdown via cmd, and unknown args must be rejected
+    for bad in (
+        "run terminal python -c \"print(1)\"",
+        "run terminal git -c alias.st=status st",
+        "run terminal whoami /all",
+        "run terminal git push",
+        "run terminal shutdown /s /t 0",
+        "run terminal git diff --output=leak.txt",
+        "run terminal git diff --ext-diff",
+        "run terminal git branch -D main",
+        "run terminal git branch new-branch",
+    ):
+        res = pipe.process(bad)
+        assert res["action"] == "blocked", f"Expected blocked for {bad}, got {res}"
+
+    # Read-only git branch is allowed (with ha/na confirmation)
+    ok_branch = pipe.process("run terminal git branch")
+    assert ok_branch["action"] == "confirm_sensitive"
+    pipe.process("na")
+
+    # Valid fixed pattern works (with ha/na confirmation)
+    ok_git = pipe.process("run terminal git status --short")
+    assert ok_git["action"] == "confirm_sensitive"
+    assert "git status --short" in ok_git["reply"]
+    pipe.process("na")
+
+    # Shutdown uses its own separate action
+    shut = pipe.process("shutdown pc")
+    assert shut["action"] == "confirm_sensitive"
+    assert pipe._pending_action["type"] == "shutdown"
+    pipe.process("na")
+
+    # 2. verify_manual_pin rate-limits after 5 wrong attempts
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        SecurityVaultService(store).set_master_pin("4826")
+        VoiceAuthenticator._pin_failures = 0
+        VoiceAuthenticator._pin_lockout_until = 0.0
+        for _ in range(5):
+            assert VoiceAuthenticator.verify_manual_pin("9999") is False
+        # Even the real PIN is blocked during lockout
+        assert VoiceAuthenticator.verify_manual_pin("4826") is False
+        VoiceAuthenticator._pin_lockout_until = 0.0
+        VoiceAuthenticator._pin_failures = 0
+
+    # 3. PortAudio -9983 retry loop backs off and logs once
+    ww = WakeWordEngine()
+    ww._is_listening = True
+    sleeps = []
+
+    def _fake_sleep(sec):
+        sleeps.append(sec)
+        if len(sleeps) >= 3:
+            ww._is_listening = False
+
+    with patch("core.wakeword.wakeword_engine.sd.InputStream", side_effect=RuntimeError("Stream is stopped [PaErrorCode -9983]")), \
+         patch("core.wakeword.wakeword_engine.time.sleep", side_effect=_fake_sleep), \
+         patch("core.wakeword.wakeword_engine.logger") as mock_log:
+        ww._listen_loop(lambda: None)
+        assert sleeps == [2.0, 4.0, 8.0]
+        mock_log.error.assert_called_once()
+
+
+def test_voice_wakeword_streaming_and_interrupt():
+    from core.voice.stt_engine import STTEngine
+    from core.voice.voice_loop import CoreVoiceLoop
+    from core.wakeword.wakeword_engine import WakeWordEngine
+
+    # 1. WakeWordEngine includes Hey Penther patterns
+    ww = WakeWordEngine()
+    assert "hey penther" in ww.wake_patterns
+    assert "penther" in ww.wake_patterns
+
+    # 2. STTEngine exposes listen()
+    stt = STTEngine()
+    with patch.object(stt, "listen_and_transcribe", return_value="volume up") as mock_lt:
+        assert stt.listen(timeout=3, phrase_time_limit=5, language="gu") == "volume up"
+        mock_lt.assert_called_once_with(timeout=3, phrase_time_limit=5, language="gu")
+
+    # 3. Streaming sentence replies + barge-in interrupt while speaking
+    pipe = CoreChatPipeline()
+    async def _fake_stream(*_a, **_kw):
+        for tok in ["Kem chho? ", "Hu taiyar chhu."]:
+            yield tok
+    pipe.router.generate_stream_async = _fake_stream
+    chunks = list(pipe.process_stream("kem cho"))
+    assert [c[0] for c in chunks] == ["Kem chho?", "Hu taiyar chhu."]
+
+    spoken = []
+    loop = CoreVoiceLoop(pipeline=pipe, speak_fn=lambda s: (spoken.append(s), loop.interrupt()))
+    pipe.process = lambda _t: {"reply": "Pehlu vakya. Biju vakya.", "timings": {"understand_ms": 1.0, "action_ms": 0.0}}
+    timings = loop.run_once(stt_callable=lambda: "test")
+    # Interrupted after 1st sentence -> 2nd sentence was NOT spoken
+    assert spoken == ["Pehlu vakya."]
+    assert "stt_ms" in timings and "first_audio_ms" in timings and "playback_ms" in timings and "total_ms" in timings
+    # Wakeword is paused during speaking so it cannot trigger on its own voice
+    assert loop.wakeword._is_paused is True
+
+    # 4. Benchmark script has 20 Gujarati, Hindi & English prompts including model questions
+    from scripts.voice_benchmark import BENCHMARK_PROMPTS
+    assert len(BENCHMARK_PROMPTS) == 20
+    langs = {lang for lang, _ in BENCHMARK_PROMPTS}
+    assert langs == {"gu", "hi", "en"}
+
+
+def test_backtick_ptt_instant_transcribe_and_bridge(tmp_path: Path):
+    import numpy as np
+    import time as _t
+    from core.voice.stt_engine import STTEngine
+    from ui.penther_pc.services import SpecialistAgentsService, VoiceService
+    from ui.penther_pc.web_bridge import PentherBridge
+
+    assert "crome" not in STTEngine._apply_phonetic_fixes("open crome")
+    assert STTEngine._apply_phonetic_fixes("open watsapp") == "open whatsapp"
+
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        store = PersistenceService()
+        sec = SecurityVaultService(store)
+        pipe = CoreChatPipeline()
+        vs = VoiceService(store)
+        vs.tts_enabled = False
+        bridge = PentherBridge(store, pipe, vs, sec, SpecialistAgentsService(pipe, sec))
+        turns = []
+
+        with patch("core.voice.stt_engine.stt_engine.transcribe_pcm", return_value="volume up"), \
+             patch("ui.penther_pc.services.WindowsControlService.send_media_key") as mock_key:
+            bridge.process_ptt_audio(
+                [np.ones(1600, dtype=np.int16)],
+                on_done=lambda u, a: turns.append((u, a)),
+            )
+            for _ in range(30):
+                if turns:
+                    break
+                _t.sleep(0.05)
+            assert len(turns) == 1
+            assert turns[0][0] == "volume up"
+            mock_key.assert_called_once_with(0xAF)
+
+
+def test_natural_gujarati_news_weather_whatsapp_and_date():
+    pipe = CoreChatPipeline()
+    with patch("core.services.daily_assistant.get_news", return_value=["Headline 1", "Headline 2"]):
+        r = pipe.process("aaj na news")
+        assert r["action"] == "news"
+        assert "Headline 1" in r["reply"]
+
+    with patch("core.services.daily_assistant.get_weather", return_value="Ahmedabad ma hal 30°C chhe.") as mock_w:
+        r1 = pipe.process("aaj nu weather")
+        assert r1["action"] == "weather"
+        mock_w.assert_called_with(None)
+
+        r2 = pipe.process("ahmedabad nu weather")
+        assert r2["action"] == "weather"
+        mock_w.assert_called_with("ahmedabad")
+
+        r3 = pipe.process("weather in surat")
+        assert r3["action"] == "weather"
+        mock_w.assert_called_with("surat")
+
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.open_web") as mock_wa:
+        r4 = pipe.process("open whatsapp")
+        assert r4["action"] == "whatsapp_chat"
+        mock_wa.assert_called_once()
+
+    r5 = pipe.process("aaj ni tarikh")
+    assert r5["action"] == "local_info"
+    assert "Aaje " in r5["reply"]
+
+    with patch("core.tool_manager.manager.tool_manager.execute_tool", return_value={"message": "ok"}) as mock_exec:
+        r6 = pipe.process("search python tutorial")
+        assert r6["action"] == "web_search"
+        mock_exec.assert_called_once_with("web_search", query="python tutorial")

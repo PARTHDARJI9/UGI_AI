@@ -129,6 +129,16 @@ class PentherPcWindow(QMainWindow):
         self._stat_timer.timeout.connect(self._push_stats)
         self._stat_timer.start(2000)
 
+        # Global Hold-to-Talk (` key, VK_OEM_3 = 0xC0): hold to open PENTHER & speak, release to execute instantly
+        self._ptt_active = False
+        self._ptt_chunks: list = []
+        self._ptt_stream = None
+        self._ptt_timer = QTimer(self)
+        self._ptt_timer.setInterval(30)
+        self._ptt_timer.timeout.connect(self._poll_backtick_ptt)
+        if sys.platform == "win32":
+            self._ptt_timer.start()
+
     def _on_loaded(self, ok: bool):
         if not ok:
             return
@@ -269,6 +279,77 @@ class PentherPcWindow(QMainWindow):
         self._set_animations_paused(False)
         self._idle_anim_timer.start()
         super().showEvent(event)
+
+    def _poll_backtick_ptt(self):
+        """Global ` (backtick) hold-to-talk: press & hold brings PENTHER up and records; release executes immediately."""
+        try:
+            import ctypes
+            pressed = bool(ctypes.windll.user32.GetAsyncKeyState(0xC0) & 0x8000)
+        except Exception:
+            return
+        if pressed and not self._ptt_active:
+            self._start_ptt()
+        elif not pressed and self._ptt_active:
+            self._stop_ptt()
+
+    def _bring_to_front(self):
+        """Reliably restore and focus PENTHER above any desktop/foreground app on Windows."""
+        self._set_animations_paused(False)
+        if self.isMinimized() or not self.isVisible():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                user32 = ctypes.windll.user32
+                kernel32 = ctypes.windll.kernel32
+                hwnd = int(self.winId())
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                fg = user32.GetForegroundWindow()
+                fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+                cur_tid = kernel32.GetCurrentThreadId()
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(fg_tid, cur_tid, True)
+                user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+                user32.SetForegroundWindow(hwnd)
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(fg_tid, cur_tid, False)
+            except Exception:
+                pass
+
+    def _start_ptt(self):
+        self._ptt_active = True
+        self._ptt_chunks = []
+        try:
+            self.bridge.voice_loop.interrupt()
+        except Exception:
+            pass
+        self._bring_to_front()
+        self._js_voice_state("listening")
+        try:
+            import sounddevice as sd
+            def _cb(indata, _frames, _time, _status):
+                if self._ptt_active:
+                    self._ptt_chunks.append(indata.copy().flatten())
+            self._ptt_stream = sd.InputStream(samplerate=16000, channels=1, dtype="int16", blocksize=1600, callback=_cb)
+            self._ptt_stream.start()
+        except Exception:
+            self._ptt_stream = None
+
+    def _stop_ptt(self):
+        self._ptt_active = False
+        if self._ptt_stream is not None:
+            try:
+                self._ptt_stream.stop()
+                self._ptt_stream.close()
+            except Exception:
+                pass
+            self._ptt_stream = None
+        chunks = list(self._ptt_chunks)
+        self._ptt_chunks = []
+        self.bridge.process_ptt_audio(chunks)
 
     def _send_response_to_js(self, req_id: str, ok: bool, payload: str):
         if self._loaded:

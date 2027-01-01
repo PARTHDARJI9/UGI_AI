@@ -1,3 +1,4 @@
+import base64
 import os
 from core.config import settings
 from logs.logger import logger
@@ -9,11 +10,18 @@ class ModelRouter:
     def __init__(self):
         self.openai_key = settings.get("OPENAI_API_KEY")
         self.gemini_key = settings.get("GEMINI_API_KEY")
+        if not self.gemini_key:
+            try:
+                from memory.db_manager import db
+                self.gemini_key = db.get_preference("gemini_api_key") or ""
+            except Exception:
+                pass
         self.anthropic_key = settings.get("ANTHROPIC_API_KEY")
 
         # Default to cloud LLM; start Ollama only if user explicitly chose offline
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
         self.ollama_model = settings.get("OLLAMA_MODEL", "qwen2.5:1.5b")
+        self.ollama_vision_model = settings.get("OLLAMA_VISION_MODEL", "moondream")
         user_mode = ""
         try:
             from memory.db_manager import db
@@ -84,7 +92,9 @@ class ModelRouter:
         provider = self.default_provider
         
         if provider == "ollama" and self.ollama_enabled:
-            model_name = self.ollama_model
+            model_name = self.ollama_vision_model if complexity == "vision" else self.ollama_model
+            if complexity == "vision":
+                tools = None
         elif complexity == "fast":
             model_name = self.fast_model
         elif complexity == "vision":
@@ -111,7 +121,10 @@ class ModelRouter:
                 raise ValueError(f"Unsupported AI Provider: {provider}")
         except Exception as e:
             logger.error(f"[ModelRouter] Failed to generate response: {e}")
-            return None, f"Error: Failed to generate response. {e}"
+            err_s = str(e)
+            if "401" in err_s or "invalid_api_key" in err_s:
+                return None, "Cloud API key khoti ke expire chhe. Offline Ollama vaparva mate 'offline' lakho."
+            return None, f"AI response ma error aavi: {e}"
 
     async def generate_stream_async(self, messages, complexity="fast"):
         """
@@ -121,7 +134,9 @@ class ModelRouter:
         provider = self.default_provider
         
         if provider == "ollama" and self.ollama_enabled:
-            model_name = self.ollama_model
+            model_name = self.ollama_vision_model if complexity == "vision" else self.ollama_model
+            if complexity == "vision":
+                tools = None
             async for chunk in self._stream_ollama_async(messages, model_name):
                 yield chunk
         elif provider == "openai":
@@ -236,6 +251,10 @@ class ModelRouter:
             elif msg["role"] == "user":
                 if isinstance(msg["content"], list):
                     text_parts = [c["text"] for c in msg["content"] if c["type"] == "text"]
+                    for c in msg["content"]:
+                        if c["type"] == "image_url":
+                            head, data = c["image_url"]["url"].split(",", 1)
+                            text_parts.append({"mime_type": head[5:].split(";")[0], "data": base64.b64decode(data)})
                     gemini_messages.append({"role": "user", "parts": text_parts})
                 else:
                     gemini_messages.append({"role": "user", "parts": [msg["content"]]})

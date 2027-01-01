@@ -47,8 +47,18 @@ ask=async function(q){
   if(!window.penther.backend)return demoAsk(q);
   window.holo.stop();add(q,"u");set("thinking","Thinking…");
   const r=await call("chat",{text:q});
-  if(r)reply(String(r));else set("idle","Ready");
+  if(r){add(String(r));setMood(detectMood(String(r)),30);if(!window.__pyVoiceActive)reply(String(r));}
+  else set("idle","Ready");
 };
+if($("mic")){
+  $("mic").onclick=()=>{
+    if(!window.penther.backend)return;
+    window.holo.stop();
+    const on=$("mic").classList.toggle("on");
+    set(on?"listening":"idle",on?"Listening…":"Ready");
+    call("voice.toggle",{on});
+  };
+}
 
 /* ===== Page building blocks ===== */
 const panel=(title,...kids)=>el("div",{className:"card"},el("h2",{textContent:title}),...kids);
@@ -61,15 +71,27 @@ function actions(title,desc,list){const o=output();return panel(title,note(desc)
   el("div",{className:"row"},...list.map(([l,a])=>btn(l,run(o,a)))),o)}
 function listPanel(key,title,ph,withTime){
   const ul=el("ul",{className:"list"}),text=field(ph),when=withTime&&field("Time","datetime-local");
+  const syncBackend=(items,addedText)=>{
+    if(!window.penther.backend)return;
+    if(key==="memory"&&addedText)call("memory.add",{text:addedText});
+    if(key==="tasks")call("tasks.save",{items});
+    if(key==="plan")call("plan.save",{items});
+  };
   const draw=()=>{const items=store(key);ul.replaceChildren(...items.map((it,i)=>{
-    const c=el("input",{type:"checkbox",checked:it.done,ariaLabel:"Done",onchange:()=>{items[i].done=c.checked;store(key,items);draw()}});
+    const c=el("input",{type:"checkbox",checked:it.done,ariaLabel:"Done",onchange:()=>{items[i].done=c.checked;store(key,items);syncBackend(items);draw()}});
     return el("li",{className:it.done?"done":""},c,el("span",{textContent:it.text+(it.when?"  ·  "+new Date(it.when).toLocaleString("en-IN"):"")}),
-      btn("Delete",()=>{items.splice(i,1);store(key,items);draw()},"link"))}));
+      btn("Delete",()=>{items.splice(i,1);store(key,items);syncBackend(items);draw()},"link"))}));
     if(!items.length)ul.append(el("li",{className:"date",textContent:"Haju kai nathi. Upar thi umero."}))};
   const form=el("form",{className:"row",onsubmit:e=>{e.preventDefault();if(!text.value.trim())return;
-    const items=store(key);items.push({text:text.value.trim(),when:when?when.value:"",done:false});store(key,items);text.value="";draw()}},
+    const val=text.value.trim();const items=store(key);items.push({text:val,when:when?when.value:"",done:false});store(key,items);syncBackend(items,val);text.value="";draw()}},
     text,...(when?[when]:[]),el("button",{className:"btn main",textContent:"Add"}));
-  draw();return panel(title,form,ul);
+  draw();
+  if(window.penther.backend){
+    window.penther.backend("dashboard.sync",{}).then(d=>{
+      if(d&&Array.isArray(d[key])){store(key,d[key]);draw();}
+    }).catch(()=>{});
+  }
+  return panel(title,form,ul);
 }
 setInterval(()=>{const t=store("tasks");let hit=false;
   t.forEach(x=>{if(x.when&&!x.done&&!x.told&&new Date(x.when)<=Date.now()){x.told=hit=true;toast("Reminder: "+x.text);setMood("alert");window.holo.speak(x.text)}});

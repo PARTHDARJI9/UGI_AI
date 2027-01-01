@@ -6,6 +6,7 @@ Logs exact per-stage duration (ms) for latency optimization.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Callable
@@ -38,14 +39,28 @@ class CoreVoiceLoop:
         self.speak_fn = speak_fn or self._default_speak
         self.running = False
         self._busy = threading.Lock()
+        self._interrupted = threading.Event()
         self.last_timings: dict[str, float] = {}
 
     def stop_speaking(self):
+        self._interrupted.set()
         if self.voice_service is not None:
             try:
                 self.voice_service.stop()
             except Exception:
                 pass
+        else:
+            try:
+                from ui.penther_pc import voice as penther_voice
+                penther_voice.stop()
+            except Exception:
+                pass
+
+    def interrupt(self):
+        """Interrupt ongoing speech immediately (barge-in)."""
+        self.stop_speaking()
+        self.on_lipsync_stop()
+        self.on_state("idle")
 
     def start(self):
         if self.running:
@@ -74,12 +89,14 @@ class CoreVoiceLoop:
         if not self._busy.acquire(blocking=False):
             return {}
         t_start = time.perf_counter()
+        self._interrupted.clear()
         self.stop_speaking()
+        self._interrupted.clear()
         try:
             self.wakeword.pause()
             self.wakeword.play_acknowledgment_tone()
 
-            # 1. LISTENING (Gujarati / English STT)
+            # 1. LISTENING (Gujarati / Hindi / English STT)
             self.on_state("listening")
             t_stt0 = time.perf_counter()
             if stt_callable is not None:
@@ -107,15 +124,38 @@ class CoreVoiceLoop:
 
             self.on_turn(transcript, reply)
 
-            # 3. SPEAKING (edge-tts gu-IN-DhwaniNeural + UI LipSync)
+            # 3. SPEAKING (Streaming sentence-by-sentence TTS + interruptible barge-in; wakeword stays paused)
             self.on_state("speaking")
             t_tts0 = time.perf_counter()
-            if reply:
-                dur = max(1.5, min(18.0, len(reply) / 14.0))
-                self.on_lipsync(reply[:240], dur)
-                self.speak_fn(reply[:240])
+            first_audio_ms = 0.0
+            playback_ms = 0.0
+            if reply and not self._interrupted.is_set():
+                sentences = [s.strip() for s in re.split(r"(?<=[.!?।\n])\s+", reply[:480]) if s.strip()]
+                if not sentences:
+                    sentences = [reply[:240]]
+                for idx, sent in enumerate(sentences):
+                    if self._interrupted.is_set():
+                        break
+                    dur = max(1.0, min(12.0, len(sent) / 14.0))
+                    self.on_lipsync(sent, dur)
+                    self.speak_fn(sent)
+                    if idx == 0:
+                        try:
+                            from ui.penther_pc import voice as penther_voice
+                            first_audio_ms = float(penther_voice.last_tts_metrics.get("first_audio_ms", 0.0))
+                            playback_ms += float(penther_voice.last_tts_metrics.get("playback_ms", 0.0))
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            from ui.penther_pc import voice as penther_voice
+                            playback_ms += float(penther_voice.last_tts_metrics.get("playback_ms", 0.0))
+                        except Exception:
+                            pass
                 self.on_lipsync_stop()
             tts_ms = (time.perf_counter() - t_tts0) * 1000.0
+            if first_audio_ms == 0.0 and tts_ms > 0:
+                first_audio_ms = tts_ms
 
             total_ms = (time.perf_counter() - t_start) * 1000.0
             self.last_timings = {
@@ -123,11 +163,13 @@ class CoreVoiceLoop:
                 "understand_ms": round(understand_ms, 1),
                 "action_ms": round(action_ms, 1),
                 "brain_ms": round(brain_ms, 1),
+                "first_audio_ms": round(first_audio_ms, 1),
+                "playback_ms": round(playback_ms, 1),
                 "tts_ms": round(tts_ms, 1),
                 "total_ms": round(total_ms, 1),
             }
             logger.info(
-                f"[VoiceLoop] TIMING | listen={stt_ms:.1f}ms | understand={understand_ms:.1f}ms | action={action_ms:.1f}ms | speak={tts_ms:.1f}ms | total={total_ms:.1f}ms"
+                f"[VoiceLoop] TIMING | listen={stt_ms:.1f}ms | model={brain_ms:.1f}ms | first_audio={first_audio_ms:.1f}ms | playback={playback_ms:.1f}ms | total={total_ms:.1f}ms"
             )
             self.on_state("idle")
             return self.last_timings

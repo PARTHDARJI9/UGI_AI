@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 
@@ -94,6 +95,17 @@ _TOOL_SCHEMAS = [
 ]
 
 
+def _run_async(coro):
+    """Run coroutine safely even if called inside a thread with an active event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
 class CoreChatPipeline:
     """Single unified path: UI -> ModelRouter -> ToolRegistry -> MemoryDB -> UI."""
 
@@ -123,7 +135,19 @@ class CoreChatPipeline:
         low = raw.lower().strip()
         clean = low.strip(" .!?")
 
-        # Offline / Cloud switch
+        # Offline / Cloud / Gemini Key switch
+        m_gkey = re.match(r"^(?:gemini\s+key|set\s+gemini\s+key)\s*[:=]?\s*(\S+)$", raw.strip(), re.IGNORECASE)
+        if m_gkey:
+            key = m_gkey.group(1).strip()
+            db.save_preference("gemini_api_key", key)
+            db.save_preference("ai_mode", "cloud")
+            self.router.gemini_key = key
+            self.router.default_provider = "gemini"
+            self.router.ollama_enabled = False
+            self.router.fast_model = "gemini-2.0-flash"
+            self.router.advanced_model = "gemini-2.0-flash"
+            self.router.vision_model = "gemini-2.0-flash"
+            return "Gemini API key save kari didhi chhu ane Cloud Brain + Vision chalu kari didhu chhu.", "switch_cloud"
         if clean in ("offline", "offline use karo", "use offline", "use ollama", "ollama chalu kar", "offline mode"):
             self.router.default_provider = "ollama"
             self.router.ollama_enabled = True
@@ -135,39 +159,81 @@ class CoreChatPipeline:
             self.router.default_provider = "gemini" if self.router.gemini_key else ("openai" if self.router.openai_key else "anthropic")
             return "Cloud LLM mode chalu kari didhu chhu.", "switch_cloud"
 
-        # Sensitive actions -> ALWAYS ask ha/na first
+        # Save custom routine before matching individual step keywords inside it
+        m_routine = re.match(r"^routine\s+([^:]+?)\s*:\s*(.+)$", raw.strip(), re.I)
+        if m_routine:
+            from core.services.daily_assistant import save_routine
+            return save_routine(m_routine.group(1), m_routine.group(2)), "routine_save"
+
+        m_term = re.match(r"^(?:run\s+(?:terminal|command|cmd)|terminal|cmd)\s*[:\-]?\s+(.+)$", raw.strip(), re.IGNORECASE)
+        if m_term:
+            cmd = m_term.group(1).strip()
+            if any(ch in cmd for ch in ("&", "|", ";", ">", "<", "`", "$")):
+                return "Suraksha mate shell chaining (&, |, ;, >) allow nathi.", "blocked"
+            try:
+                argv = shlex.split(cmd, posix=False)
+            except ValueError as exc:
+                return f"Command parse na thayu: {exc}", "blocked"
+            validated = self._validate_safe_command(argv)
+            if validated is None:
+                return f"Suraksha mate aa command ke arguments allow nathi: `{cmd}`", "blocked"
+            self._pending_action = {"type": "argv", "argv": validated, "label": " ".join(validated)}
+            return f"Exact command: `{' '.join(validated)}`\nRun karu? (ha/na)", "confirm_sensitive"
+
+        # Dedicated shutdown/restart action with separate confirmation (not in generic allowlist)
         if any(k in clean for k in ("shutdown", "shut down", "restart pc", "reboot pc", "power off")):
-            cmd = "shutdown /r /t 5" if "restart" in clean or "reboot" in clean else "shutdown /s /t 5"
-            self._pending_action = {"type": "shell", "cmd": cmd, "label": "PC shutdown/restart"}
-            return "PC shutdown/restart karu? (ha/na)", "confirm_sensitive"
+            mode = "restart" if ("restart" in clean or "reboot" in clean) else "shutdown"
+            argv = ["shutdown", "/r", "/t", "5"] if mode == "restart" else ["shutdown", "/s", "/t", "5"]
+            self._pending_action = {"type": "shutdown", "argv": argv, "label": f"PC {mode}"}
+            return f"Separate confirmation — PC {mode} (`{' '.join(argv)}`) karu? (ha/na)", "confirm_sensitive"
 
         m_del = re.match(r"^(?:delete|remove|rm)\s+(?:file\s+)?(.+)$", raw.strip(), re.IGNORECASE)
         if m_del:
             target = m_del.group(1).strip(" '\"")
             self._pending_action = {"type": "delete", "path": target, "label": f"delete '{target}'"}
-            return f"File '{target}' delete karu? (ha/na)", "confirm_sensitive"
-
-        m_term = re.match(r"^(?:run\s+(?:terminal|command|cmd)|terminal|cmd)\s*[:\-]?\s+(.+)$", raw.strip(), re.IGNORECASE)
-        if m_term:
-            cmd = m_term.group(1).strip()
-            self._pending_action = {"type": "shell", "cmd": cmd, "label": f"run '{cmd}'"}
-            return f"Terminal command '{cmd}' run karu? (ha/na)", "confirm_sensitive"
+            return f"Exact command: delete `{target}`\nRun karu? (ha/na)", "confirm_sensitive"
 
         # WhatsApp commands -> handled directly by ui/penther_pc/whatsapp.py
         from ui.penther_pc import whatsapp as wa
+        if re.fullmatch(
+            r"(?:(?:please\s+)?open\s+whats\s?app|whats\s?app\s+(?:open|khol|kholo)(?:\s+(?:karo|kar|kari de))?|વોટ્સએપ\s*(?:ખોલો|ઓપન કરો)|વ્હોટ્સએપ\s*(?:ખોલો|ઓપન કરો))",
+            clean,
+        ):
+            try:
+                if wa.has_app():
+                    os.startfile("whatsapp:")
+                else:
+                    wa.open_web()
+                return "WhatsApp kholi didhu chhe.", "whatsapp_chat"
+            except Exception as exc:
+                return f"WhatsApp na khulyu: {exc}", "whatsapp_chat"
+
         parsed = wa.parse(raw)
         if parsed is not None:
             name, msg = parsed
             try:
                 saved_name = wa.prepare(name, msg)
-                _, phone = wa.lookup(name)
-                if phone:
-                    wa.send()
-                    return f"{saved_name} ne message mokli didho chhe.", "whatsapp_chat"
                 self._pending_whatsapp = {"name": saved_name, "message": msg}
                 return f"{saved_name} ne message lakhyo chhe. Mokalu?", "whatsapp_chat"
             except RuntimeError as exc:
                 return str(exc), "whatsapp_chat"
+
+        # Camera questions: take one photo and let the AI describe it
+        if re.search(r"aaju\s*-?\s*baju|mari pa[cs]hal|camera ma|shu dekhay|su dekhay|what do you see|around me|behind me|આજુ\s*-?\s*બાજુ|મારી પાછળ|શું દેખાય", clean):
+            return self._describe_camera(raw), "camera_look"
+
+        # Screen Understanding: capture current screen + active window and explain
+        if re.search(r"screen\s+(?:par|ma)\s+(?:su|shu)|what(?:'s| is)\s+on\s+(?:my\s+)?screen|explain\s+(?:my\s+)?screen|સ્ક્રીન\s*(?:પર|માં)\s*શું", clean):
+            return self._describe_screen(raw), "screen_understand"
+
+        # Pilot Mode (UIAutomation click/type + Esc emergency stop)
+        if clean in ("pilot stop", "stop pilot", "pilot bandh kar"):
+            from core.automation.pilot import pilot_engine
+            pilot_engine.stop()
+            return "Pilot Mode bandh kari didhu chhu.", "pilot_stop"
+        if re.match(r"^(?:pilot\s+mode|pilot)\b", clean):
+            from core.automation.pilot import pilot_engine
+            return pilot_engine.run_task(raw, router=self.router), "pilot_run"
 
         # Volume / Mute
         if any(k in clean for k in ("volume up", "increase volume", "awaj vadhar", "awaj vadharo", "sound up")):
@@ -202,18 +268,72 @@ class CoreChatPipeline:
             return f"Reminder save kari didhu chhu: '{item}'.", "reminder_add"
 
         # Open app / site
-        m_open = re.match(r"^(?:open|launch|start)\s+(.+)$", raw.strip(), re.IGNORECASE)
-        m_khol = re.match(r"^(.+?)\s+(?:kholo|khol|kholjo|chalu\s+karo|chalu\s+kar)$", raw.strip(), re.IGNORECASE)
+        m_open = re.match(r"^(?:please\s+)?(?:open|launch|start)\s+(.+)$", raw.strip(), re.IGNORECASE)
+        m_khol = re.match(
+            r"^(.+?)\s+(?:kholo|khol|kholjo|chalu\s+karo|chalu\s+kar|ખોલો|ઓપન\s+કરો)$",
+            raw.strip(),
+            re.IGNORECASE,
+        )
         app_target = (m_open.group(1) if m_open else (m_khol.group(1) if m_khol else "")).strip(" .!?")
         if app_target and len(app_target.split()) <= 4:
             res = tool_manager.execute_tool("open_app", app_name=app_target)
             msg = res.get("message", f"{app_target} kholi didhu chhu.")
             return f"{msg} (Kari didhu chhu.)", "open_app"
 
-        # Quick local info (time / battery)
+        # Weather, News, Morning Brief, Routines & PC Care
+        if re.search(r"\b(?:morning\s+brief|good\s+morning|suprabhat|aaj\s+no\s+brief)\b", clean):
+            from core.services.daily_assistant import morning_brief
+            return morning_brief(), "morning_brief"
+
+        if re.search(r"\b(?:weather|mausam|havaman|havaamaan)\b|હવામાન", clean):
+            from core.services.daily_assistant import get_weather
+            city = None
+            m_w1 = re.search(r"(?:weather|mausam|havaman|havaamaan)\s+(?:in|of|at|ma|for)\s+([a-z\s]+)$", clean)
+            m_w2 = re.match(r"^([a-z\s]+?)\s+(?:nu|no|ni|ka|ki|ke)\s+(?:weather|mausam|havaman|havaamaan)$", clean)
+            if m_w1:
+                city = m_w1.group(1).strip()
+            elif m_w2 and m_w2.group(1).strip() not in ("aaj", "today", "aaj na", "aaj no", "aaj ka", "aaj nu", "hal", "atyare"):
+                city = m_w2.group(1).strip()
+            return get_weather(city), "weather"
+
+        if re.search(r"\b(?:news|samachar|headlines)\b|સમાચાર", clean):
+            from core.services.daily_assistant import get_news
+            items = get_news(limit=3)
+            if not items:
+                return "Hal live news mali shakya nathi (internet check karo).", "news"
+            return "Aaj na top news: " + " | ".join(items), "news"
+
+        m_search = re.match(r"^(?:search(?:\s+on\s+google|\s+for)?|google\s+par\s+search\s+kar(?:o)?|google)\s+(.+)$", raw.strip(), re.IGNORECASE)
+        if m_search:
+            q = m_search.group(1).strip(" .!?")
+            if q:
+                res = tool_manager.execute_tool("web_search", query=q)
+                return f"Google par '{q}' search kari didhu chhe.", "web_search"
+
+        if clean in ("pc care", "pc status", "pc health", "system status", "cpu ram"):
+            from core.services.daily_assistant import pc_care_status
+            return pc_care_status(), "pc_care"
+
+        if clean in ("clean temp", "clear temp", "clean temporary files", "temp clean kar"):
+            self._pending_action = {"type": "clean_temp", "label": "temp files clean"}
+            return "Temp folder ni temporary files delete karu? (ha/na)", "confirm_sensitive"
+
+        from core.services.daily_assistant import get_routine_steps
+        r_steps = get_routine_steps(clean)
+        if r_steps:
+            outs = []
+            for st in r_steps:
+                res = self._try_local_command(st)
+                outs.append(res[0] if res else f"Skipped: {st}")
+            return "Routine '" + clean + "' kari didhi chhu: " + " | ".join(outs), "routine_run"
+
+        # Quick local info (time / date / battery)
         if clean in ("time", "what time is it", "time su thayo", "ketla vagya"):
             from datetime import datetime
             return f"Haju {datetime.now().strftime('%I:%M %p')} thaya chhe.", "local_info"
+        if clean in ("date", "today date", "aaj ni tarikh", "aaj ki tarikh", "what day is today", "aaj kyo var", "aaj kya var"):
+            from datetime import datetime
+            return f"Aaje {datetime.now().strftime('%A, %d %B %Y')} chhe.", "local_info"
         if clean in ("battery", "battery ketli che", "battery status"):
             import psutil
             bat = psutil.sensors_battery()
@@ -221,6 +341,36 @@ class CoreChatPipeline:
                 return f"Battery {int(bat.percent)}% chhe.", "local_info"
             return "PC desktop par battery sensor nathi.", "local_info"
 
+        return None
+
+    @staticmethod
+    def _validate_safe_command(argv: list[str]) -> list[str] | None:
+        """Allow only exact, fixed argument patterns (no python, no shutdown, no git -c/global flags)."""
+        if not argv:
+            return None
+        exe = os.path.basename(argv[0]).lower().removesuffix(".exe")
+        args = argv[1:]
+        if exe in ("whoami", "hostname", "tasklist"):
+            return [exe] if not args else None
+        if exe == "ipconfig":
+            return [exe, *args] if args in ([], ["/all"]) else None
+        if exe == "ping":
+            if len(args) == 1 and re.fullmatch(r"[a-zA-Z0-9.\-]+", args[0]):
+                return [exe, "-n", "2", args[0]]
+            if len(args) == 3 and args[0] == "-n" and args[1] in ("1", "2", "3", "4") and re.fullmatch(r"[a-zA-Z0-9.\-]+", args[2]):
+                return [exe, *args]
+            return None
+        if exe == "git":
+            if not args or args[0].startswith("-"):
+                return None  # reject -c, --git-dir, --exec-path, etc.
+            sub = args[0].lower()
+            if sub not in ("status", "log", "diff", "branch", "show"):
+                return None
+            rest = args[1:]
+            allowed_git_flags = {"--short", "--oneline", "--stat", "-n", "5", "10", "--name-only"}
+            if all(a in allowed_git_flags for a in rest):
+                return ["git", sub, *rest]
+            return None
         return None
 
     def _execute_pending_action(self, approved: bool) -> str:
@@ -231,14 +381,17 @@ class CoreChatPipeline:
         if not approved:
             return f"Thik chhu, {act['label']} cancel kari didhu."
         try:
+            if act["type"] == "clean_temp":
+                from core.services.daily_assistant import clean_temp_files
+                return clean_temp_files()
             if act["type"] == "delete":
                 p = act["path"]
                 if not os.path.exists(p):
                     return f"Delete na thayu: '{p}' file mali nathi."
                 os.remove(p)
                 return f"File '{p}' delete kari didhi chhu."
-            if act["type"] == "shell":
-                res = subprocess.run(act["cmd"], shell=True, capture_output=True, text=True, timeout=15)
+            if act["type"] in ("argv", "shutdown"):
+                res = subprocess.run(act["argv"], shell=False, capture_output=True, text=True, timeout=15)
                 out = (res.stdout or res.stderr or "").strip()[:300]
                 if res.returncode != 0:
                     return f"Command fail thayu (code {res.returncode}): {out}"
@@ -246,6 +399,46 @@ class CoreChatPipeline:
         except Exception as exc:
             return f"Action fail thayu: {exc}"
         return "Action complete."
+
+    def _describe_camera(self, question: str) -> str:
+        try:
+            from core.vision.webcam_reader import webcam_reader
+            image = webcam_reader.capture_frame()
+        except Exception as exc:
+            return f"Camera chalu na thayo: {exc}"
+        if image.startswith("Error"):
+            return f"Camera chalu na thayo. {image}"
+        return _run_async(self.router.generate(
+            question,
+            system_prompt="Describe only what is visible in this webcam photo. Answer briefly in simple Gujarati. If something is outside the photo, say you cannot see it.",
+            complexity="vision",
+            image_b64=image,
+        ))
+
+    def _describe_screen(self, question: str) -> str:
+        from ui.penther_pc.services import WindowsControlService
+        info = WindowsControlService.get_foreground_window_info()
+        win_title = info.get("title") or "Desktop"
+        try:
+            import base64
+            import io
+            from PIL import ImageGrab
+            shot = ImageGrab.grab()
+            shot.thumbnail((1024, 576))
+            buf = io.BytesIO()
+            shot.save(buf, format="JPEG", quality=80)
+            screen_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            res = _run_async(self.router.generate(
+                f"Active window: {win_title}. {question}",
+                system_prompt="Explain what is currently visible on this Windows screen briefly in simple Gujarati/Gujlish.",
+                complexity="vision",
+                image_b64=screen_b64,
+            ))
+            if res and not res.startswith("AI response ma error") and not res.startswith("Error:"):
+                return res
+        except Exception:
+            pass
+        return WindowsControlService.build_screen_guidance(info)
 
     def process(self, user_text: str) -> dict:
         t0 = time.perf_counter()
@@ -337,7 +530,7 @@ class CoreChatPipeline:
                 messages.append({"role": role, "content": content})
 
         # 4. Route through core.model_router.router
-        _, model_out = asyncio.run(
+        _, model_out = _run_async(
             self.router.generate_async(messages, complexity="fast", tools=_TOOL_SCHEMAS)
         )
         understand_ms = (time.perf_counter() - t_u0) * 1000.0
@@ -388,3 +581,60 @@ class CoreChatPipeline:
             "source": f"core/{self.router.default_provider}",
             "timings": {"understand_ms": round(understand_ms, 1), "action_ms": round(action_ms, 1)},
         }
+
+    def process_stream(self, user_text: str):
+        """Yield sentence chunks as soon as they are ready for low-latency streaming TTS."""
+        raw = (user_text or "").strip()
+        if not raw:
+            yield "Boljo, hu sambhlu chhu.", None
+            return
+
+        # Fast local path (instant, no LLM)
+        local = self._try_local_command(raw)
+        if local is not None:
+            reply, action_name = local
+            db.add_message("user", raw)
+            db.add_message("assistant", reply)
+            yield reply, action_name
+            return
+
+        # Streaming LLM path: buffer into sentences
+        db.add_message("user", raw)
+        user_name = db.get_preference("user_name") or "Parth"
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    f"You are PENTHER, {user_name}'s warm, friendly female Windows AI companion. "
+                    "Use feminine Gujarati ('karu chhu', 'kari didhu chhu'). Reply briefly."
+                ),
+            },
+            {"role": "user", "content": raw},
+        ]
+
+        async def _collect():
+            chunks = []
+            async for part in self.router.generate_stream_async(messages, complexity="fast"):
+                if part:
+                    chunks.append(part)
+            return chunks
+
+        buf = ""
+        full = []
+        for token in _run_async(_collect()):
+            buf += token
+            full.append(token)
+            while True:
+                m = re.search(r"([.!?।\n]+)", buf)
+                if not m:
+                    break
+                end = m.end()
+                sent = buf[:end].strip()
+                buf = buf[end:].lstrip()
+                if sent:
+                    yield sent, "stream"
+        if buf.strip():
+            yield buf.strip(), "stream"
+        final_reply = "".join(full).strip()
+        if final_reply:
+            db.add_message("assistant", final_reply)

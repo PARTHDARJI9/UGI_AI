@@ -437,10 +437,6 @@ class CommandRouter:
                 name, msg = parsed
                 try:
                     saved = wa.prepare(name, msg)
-                    _, phone = wa.lookup(name)
-                    if phone:
-                        wa.send()
-                        return f"{saved} ne message mokli didho chhe."
                     return f"{saved} ne message lakhyo chhe. Mokalu?"
                 except RuntimeError as exc:
                     return str(exc)

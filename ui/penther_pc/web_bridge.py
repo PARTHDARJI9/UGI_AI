@@ -140,8 +140,29 @@ class PentherBridge(QObject):
             img_b64 = (payload.get("image") or "").strip()
             if img_b64:
                 return self._analyse_image_b64(img_b64)
-            info = WindowsControlService.get_foreground_window_info()
-            return WindowsControlService.build_screen_guidance(info)
+            # Capture current screen and analyse via Vision AI
+            try:
+                import asyncio
+                import io
+                from PIL import ImageGrab
+                shot = ImageGrab.grab()
+                shot.thumbnail((1280, 720))
+                buf = io.BytesIO()
+                shot.save(buf, format="JPEG", quality=80)
+                screen_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                info = WindowsControlService.get_foreground_window_info()
+                win_title = info.get("title") or "Desktop"
+                res = asyncio.run(
+                    self.core_pipeline.router.generate(
+                        f"Active window: {win_title}. Briefly explain what is on this screen.",
+                        complexity="vision",
+                        image_b64=screen_b64,
+                    )
+                )
+                return res or WindowsControlService.build_screen_guidance(info)
+            except Exception:
+                info = WindowsControlService.get_foreground_window_info()
+                return WindowsControlService.build_screen_guidance(info)
 
         if action == "agent.run":
             agent_name = (payload.get("agent") or "Research Agent").strip()
@@ -279,7 +300,110 @@ class PentherBridge(QObject):
                 self.store.save()
             return {"model": model or self.core_pipeline.router.ollama_model}
 
+        if action == "dashboard.sync":
+            from core.tool_manager.manager import tool_manager
+            from memory.db_manager import db
+            facts = db.get_all_facts() or []
+            tasks = self.store.state.get("tasks", [])
+            norm_tasks = [
+                t if isinstance(t, dict) else {"text": str(t), "when": "", "done": False}
+                for t in tasks
+            ]
+            plan = self.store.state.get("planner_events", [])
+            norm_plan = [
+                p if isinstance(p, dict) else {"text": str(p), "when": "", "done": False}
+                for p in plan
+            ]
+            return {
+                "memory": [{"text": str(f), "when": "", "done": False} for f in facts],
+                "tasks": norm_tasks,
+                "plan": norm_plan,
+                "skills": sorted(t["name"] for t in tool_manager.list_tools()),
+                "character": {
+                    "user_name": db.get_preference("user_name") or "Parth",
+                    "avatar": db.get_preference("avatar_choice") or "Hologram Girl",
+                    "language": db.get_preference("preferred_language") or "Gujarati-English Mix",
+                },
+                "settings": {
+                    "provider": self.core_pipeline.router.default_provider,
+                    "model": self.core_pipeline.router.ollama_model,
+                },
+            }
+
+        if action == "memory.add":
+            from memory.db_manager import db
+            text = (payload.get("text") or "").strip()
+            if text:
+                db.save_fact(text)
+            return {"saved": True}
+
+        if action == "tasks.save":
+            items = payload.get("items") or []
+            self.store.state["tasks"] = items
+            self.store.save()
+            return {"saved": len(items)}
+
+        if action == "plan.save":
+            items = payload.get("items") or []
+            self.store.state["planner_events"] = items
+            self.store.save()
+            return {"saved": len(items)}
+
+        if action == "pilot.run":
+            from core.automation.pilot import pilot_engine
+            goal = (payload.get("goal") or "").strip()
+            return pilot_engine.run_task(goal, router=self.core_pipeline.router)
+
+        if action == "pilot.stop":
+            from core.automation.pilot import pilot_engine
+            pilot_engine.stop()
+            return {"stopped": True}
+
         raise NotImplementedError("Not implemented yet")
+
+    def process_ptt_audio(self, pcm_chunks: list, on_done=None):
+        """Transcribe Push-to-Talk (` key) audio immediately and run CoreChatPipeline."""
+        def _worker():
+            try:
+                import numpy as np
+                from core.voice.stt_engine import stt_engine
+                if not pcm_chunks:
+                    self.voice_state_signal.emit("idle")
+                    return
+                raw_audio = np.concatenate(pcm_chunks)
+                transcript = (stt_engine.transcribe_pcm(raw_audio) or "").strip()
+                if not transcript:
+                    self.voice_state_signal.emit("idle")
+                    return
+                self.voice_state_signal.emit("thinking")
+                res = self.core_pipeline.process(transcript)
+                reply = (res.get("reply") or "").strip()
+                self.voice_turn_signal.emit(transcript, reply)
+                if on_done:
+                    on_done(transcript, reply)
+                if self.voice and getattr(self.voice, "tts_enabled", False) and reply:
+                    def _on_start(txt, sec):
+                        try:
+                            self.holo_lipsync.emit(txt, float(sec))
+                        except RuntimeError:
+                            pass
+                    def _on_end():
+                        try:
+                            self.holo_stop.emit()
+                            self.voice_state_signal.emit("idle")
+                        except RuntimeError:
+                            pass
+                    self.voice_state_signal.emit("speaking")
+                    self.voice.speak(reply[:240], on_start=_on_start, on_end=_on_end)
+                else:
+                    self.voice_state_signal.emit("idle")
+            except Exception:
+                try:
+                    self.voice_state_signal.emit("idle")
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _speak_blocking(self, text: str):
         if self.voice:
@@ -288,16 +412,28 @@ class PentherBridge(QObject):
     def _analyse_image_b64(self, img_b64: str) -> str:
         raw_b64 = img_b64.split(",", 1)[-1]
         data = base64.b64decode(raw_b64)
+        import asyncio
         import cv2
         import numpy as np
         arr = np.frombuffer(data, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
             raise ValueError("Invalid image data.")
+        try:
+            res = asyncio.run(
+                self.core_pipeline.router.generate(
+                    "Describe what you see in this camera frame briefly.",
+                    complexity="vision",
+                    image_b64=raw_b64,
+                )
+            )
+            if res and not res.startswith("AI response ma error") and not res.startswith("Error:"):
+                return res
+        except Exception:
+            pass
         h, w = img.shape[:2]
-        mean_bgr = img.mean(axis=(0, 1))
-        brightness = float(mean_bgr.mean())
-        return f"Camera/Image analysed ({w}x{h}), avg brightness: {brightness:.1f}/255."
+        brightness = float(img.mean())
+        return f"Camera frame captured ({w}x{h}), avg brightness: {brightness:.1f}/255."
 
 
 def collect_psutil_stats() -> dict:

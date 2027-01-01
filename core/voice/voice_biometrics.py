@@ -43,10 +43,10 @@ class VoiceAuthenticator:
             logger.error(f"Failed to load Voice Biometrics model: {e}")
 
     def verify_audio(self, wav_io) -> bool:
-        """Compares the incoming wav_io buffer against the owner's voice."""
+        """Fail-closed speaker verification: returns False if model/profile is missing or on any error."""
         if not self.model or self.owner_embedding is None:
-            logger.warning("Voice Biometrics active but no model/profile found. Assuming verified for safety.")
-            return True
+            logger.warning("Voice Biometrics: no model or owner profile found — denying (fail-closed).")
+            return False
             
         try:
             import torchaudio
@@ -80,8 +80,43 @@ class VoiceAuthenticator:
                 return False
                 
         except Exception as e:
-            logger.error(f"Error in voice verification: {e}")
-            return True # Fallback to True if error happens so we don't break the bot completely
+            logger.error(f"Error in voice verification (fail-closed): {e}")
+            return False
+
+    _pin_failures: int = 0
+    _pin_lockout_until: float = 0.0
+    _MAX_PIN_ATTEMPTS: int = 5
+    _LOCKOUT_SECONDS: int = 60
+
+    @classmethod
+    def verify_manual_pin(cls, pin: str) -> bool:
+        """Manual fallback authentication with rate-limiting after wrong attempts."""
+        import time
+        now = time.time()
+        if now < cls._pin_lockout_until:
+            logger.warning("Manual PIN locked due to repeated failed attempts.")
+            return False
+
+        from ui.penther_pc.services import PersistenceService, SecurityVaultService
+        from ui.penther_pc.totp_auth import verify_totp_code
+        p = (pin or "").strip()
+        ok = False
+        if p:
+            if verify_totp_code(p):
+                ok = True
+            else:
+                ok, _ = SecurityVaultService(PersistenceService()).verify_pin(p)
+        if ok:
+            cls._pin_failures = 0
+            cls._pin_lockout_until = 0.0
+            return True
+
+        cls._pin_failures += 1
+        if cls._pin_failures >= cls._MAX_PIN_ATTEMPTS:
+            cls._pin_lockout_until = now + cls._LOCKOUT_SECONDS
+            cls._pin_failures = 0
+            logger.warning("Manual PIN locked for 60s after 5 wrong attempts.")
+        return False
 
     def register_voice(self, wav_path):
         """Used by the registration script to generate the embedding."""

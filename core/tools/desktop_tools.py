@@ -14,17 +14,24 @@ from core.tool_manager.permission_system import RiskLevel
 _REGISTERED = False
 
 
-def _open_app(app_name: str = "", **_kwargs) -> str:
+def _open_app(app_name: str = "", **kwargs) -> str:
     from ui.penther_pc.services import WindowsControlService
-    return WindowsControlService.launch_pc_app(app_name)
+    target = (
+        app_name
+        or kwargs.get("object")
+        or kwargs.get("target")
+        or kwargs.get("name")
+        or kwargs.get("app")
+        or ""
+    )
+    return WindowsControlService.launch_pc_app(str(target))
 
 
 def _whatsapp_chat(contact_name: str = "", message_text: str = "", confirmed: bool = False, **_kwargs) -> str:
     from ui.penther_pc import whatsapp as wa
     try:
         saved = wa.prepare(contact_name, message_text)
-        _, phone = wa.lookup(contact_name)
-        if phone or confirmed:
+        if confirmed:
             wa.send()
             return f"{saved} ne message mokli didho chhe."
         return f"{saved} ne message lakhyo chhe. Mokalu?"

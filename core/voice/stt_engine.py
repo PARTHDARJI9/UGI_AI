@@ -132,7 +132,53 @@ class STTEngine:
         """Signals the loop to stop."""
         self._is_listening = False
 
-    def listen_and_transcribe(self, timeout=8, phrase_time_limit=14) -> str:
+    def transcribe_pcm(self, raw_audio: np.ndarray, language: str | None = None) -> str:
+        """Transcribe an already-recorded int16 PCM buffer immediately (used by Push-to-Talk)."""
+        if raw_audio is None or len(raw_audio) < 1600:
+            return ""
+        if self._load_model():
+            try:
+                audio_float32 = raw_audio.astype(np.float32) / 32768.0
+                kwargs = {"beam_size": 1}
+                if language:
+                    kwargs["language"] = language
+                segments, _ = self.model.transcribe(audio_float32, **kwargs)
+                text = " ".join(s.text for s in segments).strip()
+                if text:
+                    return self._apply_phonetic_fixes(text)
+            except Exception as e:
+                logger.error(f"[STTEngine] transcribe_pcm error: {e}")
+        return ""
+
+    @staticmethod
+    def _apply_phonetic_fixes(transcription: str) -> str:
+        corrected = transcription.lower().strip()
+        replacements = {
+            "croat": "chrome",
+            "crome": "chrome",
+            "watsapp": "whatsapp",
+            "whatapp": "whatsapp",
+            "votsapp": "whatsapp",
+            "panther": "penther",
+            "not bad": "notepad",
+            "note pad": "notepad",
+            "not pad": "notepad",
+            "yuji": "ugi",
+            "you gi": "ugi",
+            "calculator": "calculator",
+            "calc": "calculator",
+            "code": "vs code",
+            "visual studio": "vs code",
+        }
+        for old_w, new_w in replacements.items():
+            corrected = corrected.replace(old_w, new_w)
+        return corrected
+
+    def listen(self, timeout: int = 6, phrase_time_limit: int = 8, language: str | None = None) -> str:
+        """Unified entry point for Gujarati/Hindi/English speech recognition."""
+        return self.listen_and_transcribe(timeout=timeout, phrase_time_limit=phrase_time_limit, language=language)
+
+    def listen_and_transcribe(self, timeout=8, phrase_time_limit=14, language: str | None = None) -> str:
         """Records microphone speech until silence is detected, then transcribes rapidly using faster-whisper."""
         if not self._load_model():
             logger.error("[STTEngine] Cannot transcribe without STT model.")
@@ -198,7 +244,10 @@ class STTEngine:
             audio_float32 = raw_audio.astype(np.float32) / 32768.0
             
             logger.info("[STTEngine] Transcribing audio buffer...")
-            segments, info = self.model.transcribe(audio_float32, beam_size=1)
+            transcribe_kwargs = {"beam_size": 1}
+            if language:
+                transcribe_kwargs["language"] = language
+            segments, info = self.model.transcribe(audio_float32, **transcribe_kwargs)
             
             transcription = " ".join([segment.text for segment in segments]).strip()
             
@@ -208,6 +257,10 @@ class STTEngine:
                 replacements = {
                     "croat": "chrome",
                     "crome": "chrome",
+                    "watsapp": "whatsapp",
+                    "whatapp": "whatsapp",
+                    "votsapp": "whatsapp",
+                    "panther": "penther",
                     "not bad": "notepad",
                     "note pad": "notepad",
                     "not pad": "notepad",

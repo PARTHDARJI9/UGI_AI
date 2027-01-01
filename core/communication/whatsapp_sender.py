@@ -9,8 +9,7 @@ class WhatsAppSender:
             from ui.penther_pc import whatsapp as wa
             logger.info(f"[WhatsApp] Routing message for {phone_number} via whatsapp.py...")
             saved = wa.prepare(phone_number, message)
-            _, phone = wa.lookup(phone_number)
-            if phone or confirmed:
+            if confirmed:
                 wa.send()
                 return f"{saved} ne message mokli didho chhe."
             return f"{saved} ne message lakhyo chhe. Mokalu?"
