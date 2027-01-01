@@ -1116,3 +1116,9 @@ def test_bhag_a_voice_and_bhag_b_chrome_profiles(tmp_path: Path):
         r_chg = pipe.process("bija Chrome ma kholo")
         assert "Kaya Chrome ma kholu?" in r_chg["reply"]
         assert db.get_preference("whatsapp_chrome_profile") == ""
+
+    # 6) Dead registry stub without EXE/UWP/command must return has_app() == False
+    with patch("os.path.exists", return_value=False), \
+         patch("glob.glob", return_value=[]), \
+         patch("winreg.OpenKey", side_effect=FileNotFoundError("no command")):
+        assert wa.has_app() is False

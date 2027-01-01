@@ -79,13 +79,21 @@ def _paste(text):
 
 
 def has_app():
-    """True when WhatsApp Desktop is installed."""
+    """True only when WhatsApp Desktop (EXE, UWP package, or valid handler) is actually installed."""
+    import glob
+    if os.path.exists(os.path.expandvars(r"%LOCALAPPDATA%\WhatsApp\WhatsApp.exe")):
+        return True
+    if glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\Packages\*WhatsApp*")):
+        return True
     try:
         import winreg
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "whatsapp"))
-        return True
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"whatsapp\shell\open\command") as k:
+            cmd = (winreg.QueryValueEx(k, "")[0] or "").lower()
+            if cmd and "ms-windows-store" not in cmd:
+                return True
     except (ImportError, OSError):
-        return False
+        pass
+    return False
 
 
 def list_chrome_profiles(local_state_path: str | None = None) -> list[dict]:
