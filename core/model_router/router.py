@@ -9,16 +9,10 @@ class ModelRouter:
     """
     def __init__(self):
         self.openai_key = settings.get("OPENAI_API_KEY")
-        self.gemini_key = settings.get("GEMINI_API_KEY")
-        if not self.gemini_key:
-            try:
-                from memory.db_manager import db
-                self.gemini_key = db.get_preference("gemini_api_key") or ""
-            except Exception:
-                pass
+        self.gemini_key = settings.get("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY", "")
         self.anthropic_key = settings.get("ANTHROPIC_API_KEY")
 
-        # Default to Gemini when key is present (unless user chose offline), with automatic Ollama fallback
+        # Default brain = Gemini (from .env key); never pre-load Gemma on 8GB RAM
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
         self.ollama_model = settings.get("OLLAMA_MODEL", "gemma4:e2b")
         self.ollama_vision_model = settings.get("OLLAMA_VISION_MODEL", "moondream")
@@ -29,18 +23,12 @@ class ModelRouter:
             user_mode = (db.get_preference("ai_mode") or "").lower().strip()
         except Exception:
             pass
-        self.ollama_enabled = True
+        self.ollama_enabled = (user_mode == "offline")
 
         if user_mode == "offline":
             self.default_provider = "ollama"
-        elif self.gemini_key:
-            self.default_provider = "gemini"
-        elif self.openai_key:
-            self.default_provider = "openai"
-        elif self.anthropic_key:
-            self.default_provider = "anthropic"
         else:
-            self.default_provider = "ollama"
+            self.default_provider = "gemini"
 
         self.fast_model = settings.get("FAST_MODEL", self.gemini_model if self.default_provider == "gemini" else "gpt-4o-mini")
         self.advanced_model = settings.get("ADVANCED_MODEL", self.gemini_model if self.default_provider == "gemini" else "gpt-4o")
@@ -111,8 +99,13 @@ class ModelRouter:
             elif provider == "gemini":
                 resp, out = await self._call_gemini_async(messages, model_name, tools, tool_choice)
                 if resp is None and isinstance(out, str) and out.startswith("Error:"):
-                    logger.warning(f"[ModelRouter] Gemini failed ({out}); falling back to Ollama {self.ollama_model}")
-                    return await self._call_ollama_async(messages, self.ollama_model, tools, tool_choice)
+                    if self.ollama_enabled:
+                        logger.warning(f"[ModelRouter] Gemini failed ({out}); falling back to Ollama {self.ollama_model}")
+                        return await self._call_ollama_async(messages, self.ollama_model, tools, tool_choice)
+                    return None, (
+                        "Internet ke Gemini API connect nathi thayu — local PC commands chalu chhe, "
+                        "pan vaat-chit mate internet/API key joie (offline AI mate 'offline' lakho)."
+                    )
                 return resp, out
             elif provider == "openai":
                 return await self._call_openai_async(messages, model_name, tools, tool_choice)
@@ -166,7 +159,7 @@ class ModelRouter:
             "model": model_name,
             "messages": messages,
             "temperature": 0.7,
-            "extra_body": {"keep_alive": -1, "think": False},
+            "extra_body": {"keep_alive": "2m", "think": False},
         }
         if tools:
             kwargs["tools"] = tools
@@ -196,7 +189,7 @@ class ModelRouter:
                 model=model_name,
                 messages=messages,
                 temperature=0.7,
-                extra_body={"keep_alive": -1, "think": False},
+                extra_body={"keep_alive": "2m", "think": False},
                 stream=True,
             )
             async for chunk in stream:
@@ -218,7 +211,7 @@ class ModelRouter:
                 model=model_name,
                 messages=messages,
                 temperature=0.7,
-                extra_body={"keep_alive": -1, "think": False},
+                extra_body={"keep_alive": "2m", "think": False},
                 stream=True,
             )
             async for chunk in stream:
@@ -238,7 +231,7 @@ class ModelRouter:
             "model": model_name,
             "messages": messages,
             "temperature": 0.7,
-            "extra_body": {"keep_alive": -1, "think": False},
+            "extra_body": {"keep_alive": "2m", "think": False},
         }
         if tools:
             kwargs["tools"] = tools

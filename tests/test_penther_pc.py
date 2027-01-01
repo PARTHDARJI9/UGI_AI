@@ -878,13 +878,14 @@ def test_phase4_ollama_config_context_and_persona():
     from core.model_router.router import ModelRouter
 
     with patch.dict("os.environ", {}, clear=False), \
-         patch("core.model_router.router.settings.get", side_effect=lambda k, d=None: d if k == "OLLAMA_MODEL" else None):
+         patch("core.model_router.router.settings.get", side_effect=lambda k, d=None: d if k == "OLLAMA_MODEL" else None), \
+         patch("memory.db_manager.db.get_preference", return_value="offline"):
         router = ModelRouter()
     assert router.default_provider == "ollama"
     assert router.ollama_enabled is True
     assert router.ollama_model == "gemma4:e2b"
 
-    # Verify _call_ollama_async passes keep_alive=-1 and think=False
+    # Verify _call_ollama_async passes keep_alive="2m" (not -1) and think=False
     captured_kwargs = {}
 
     class _FakeCompletions:
@@ -902,7 +903,7 @@ def test_phase4_ollama_config_context_and_persona():
     with patch("openai.AsyncOpenAI", _FakeClient):
         _, out = asyncio.run(router._call_ollama_async([{"role": "user", "content": "kem chhe?"}], "gemma4:e2b"))
     assert out == "Hu majama chhu Parth!"
-    assert captured_kwargs.get("extra_body") == {"keep_alive": -1, "think": False}
+    assert captured_kwargs.get("extra_body") == {"keep_alive": "2m", "think": False}
 
     # Verify CoreChatPipeline sends last 10 messages + saved memory + Panther persona
     pipe = CoreChatPipeline(router=router)
@@ -1139,10 +1140,20 @@ def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_pa
         assert name in schema_names
         assert tool_manager.get_tool(name) is not None
 
-    # 2. Gemini -> Ollama automatic fallback on error / rate limit
+    # 2. Default brain = Gemini; when ollama_enabled=False & no internet, says honest internet message
+    with patch("memory.db_manager.db.get_preference", return_value=""):
+        router_def = ModelRouter()
+        assert router_def.default_provider == "gemini"
+        assert router_def.ollama_enabled is False
+
     router = ModelRouter()
     router.default_provider = "gemini"
     router.gemini_key = "fake-key"
+    router.ollama_enabled = False
+    with patch.object(router, "_call_gemini_async", new=AsyncMock(return_value=(None, "Error: Connection error"))):
+        _, out_net = asyncio.run(router.generate_async([{"role": "user", "content": "hi"}], tools=_TOOL_SCHEMAS))
+        assert "internet" in out_net.lower()
+
     router.ollama_enabled = True
     with patch.object(router, "_call_gemini_async", new=AsyncMock(return_value=(None, "Error: 429 quota exceeded"))), \
          patch.object(router, "_call_ollama_async", new=AsyncMock(return_value=(None, "Ollama fallback OK"))) as mock_ol:

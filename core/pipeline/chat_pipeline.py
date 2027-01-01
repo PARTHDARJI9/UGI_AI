@@ -186,16 +186,20 @@ class CoreChatPipeline:
         # Offline / Cloud / Gemini Key switch
         m_gkey = re.match(r"^(?:gemini\s+key|set\s+gemini\s+key)\s*[:=]?\s*(\S+)$", raw.strip(), re.IGNORECASE)
         if m_gkey:
+            from dotenv import set_key
+            from config.settings import env_path, settings
             key = m_gkey.group(1).strip()
-            db.save_preference("gemini_api_key", key)
+            set_key(env_path, "GEMINI_API_KEY", key)
+            os.environ["GEMINI_API_KEY"] = key
             db.save_preference("ai_mode", "cloud")
             self.router.gemini_key = key
             self.router.default_provider = "gemini"
             self.router.ollama_enabled = False
-            self.router.fast_model = "gemini-2.0-flash"
-            self.router.advanced_model = "gemini-2.0-flash"
-            self.router.vision_model = "gemini-2.0-flash"
-            return "Gemini API key save kari didhi chhu ane Cloud Brain + Vision chalu kari didhu chhu.", "switch_cloud"
+            g_model = settings.GEMINI_MODEL
+            self.router.fast_model = g_model
+            self.router.advanced_model = g_model
+            self.router.vision_model = g_model
+            return f"Gemini API key .env ma save kari didhi chhu ane Cloud Brain ({g_model}) chalu kari didhu chhu.", "switch_cloud"
         if clean in ("offline", "offline use karo", "use offline", "use ollama", "ollama chalu kar", "offline mode"):
             self.router.default_provider = "ollama"
             self.router.ollama_enabled = True

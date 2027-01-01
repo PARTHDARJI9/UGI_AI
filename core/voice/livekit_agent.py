@@ -44,7 +44,7 @@ async def entrypoint(ctx: JobContext):
     agent = VoicePipelineAgent(
         vad=silero.VAD.load(),
         stt=google.STT(),
-        llm=google.LLM(model="gemini-2.0-flash-exp"), # Fast model for real-time
+        llm=google.LLM(model="gemini-flash-latest"), # Active stable Flash model
         tts=google.TTS(),
         chat_ctx=initial_ctx,
         fnc_ctx=fnc_ctx
