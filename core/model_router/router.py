@@ -18,19 +18,20 @@ class ModelRouter:
                 pass
         self.anthropic_key = settings.get("ANTHROPIC_API_KEY")
 
-        # Phase 4: offline Ollama mode by default with gemma4:e2b (8GB RAM tier)
+        # Default to Gemini when key is present (unless user chose offline), with automatic Ollama fallback
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
         self.ollama_model = settings.get("OLLAMA_MODEL", "gemma4:e2b")
         self.ollama_vision_model = settings.get("OLLAMA_VISION_MODEL", "moondream")
+        self.gemini_model = settings.get("GEMINI_MODEL", "gemini-flash-latest")
         user_mode = ""
         try:
             from memory.db_manager import db
             user_mode = (db.get_preference("ai_mode") or "").lower().strip()
         except Exception:
             pass
-        self.ollama_enabled = (user_mode != "cloud")
+        self.ollama_enabled = True
 
-        if self.ollama_enabled:
+        if user_mode == "offline":
             self.default_provider = "ollama"
         elif self.gemini_key:
             self.default_provider = "gemini"
@@ -39,10 +40,10 @@ class ModelRouter:
         elif self.anthropic_key:
             self.default_provider = "anthropic"
         else:
-            self.default_provider = "openai"
+            self.default_provider = "ollama"
 
-        self.fast_model = settings.get("FAST_MODEL", "gpt-4o-mini" if self.default_provider == "openai" else "gemini-2.0-flash")
-        self.advanced_model = settings.get("ADVANCED_MODEL", "gpt-4o" if self.default_provider == "openai" else "gemini-2.0-flash")
+        self.fast_model = settings.get("FAST_MODEL", self.gemini_model if self.default_provider == "gemini" else "gpt-4o-mini")
+        self.advanced_model = settings.get("ADVANCED_MODEL", self.gemini_model if self.default_provider == "gemini" else "gpt-4o")
         self.vision_model = settings.get("VISION_MODEL", self.advanced_model)
 
     def has_cloud_key(self) -> bool:
@@ -107,20 +108,26 @@ class ModelRouter:
         try:
             if provider == "ollama" and self.ollama_enabled:
                 return await self._call_ollama_async(messages, model_name, tools, tool_choice)
+            elif provider == "gemini":
+                resp, out = await self._call_gemini_async(messages, model_name, tools, tool_choice)
+                if resp is None and isinstance(out, str) and out.startswith("Error:"):
+                    logger.warning(f"[ModelRouter] Gemini failed ({out}); falling back to Ollama {self.ollama_model}")
+                    return await self._call_ollama_async(messages, self.ollama_model, tools, tool_choice)
+                return resp, out
             elif provider == "openai":
                 return await self._call_openai_async(messages, model_name, tools, tool_choice)
-            elif provider == "gemini":
-                return await self._call_gemini_async(messages, model_name, tools, tool_choice)
             elif provider == "anthropic":
                 return await self._call_anthropic_async(messages, model_name, tools, tool_choice)
             else:
-                # Fallback if ollama is disabled but requested
-                if provider == "ollama":
-                    logger.warning("[ModelRouter] Ollama is disabled, falling back to openai")
-                    return await self._call_openai_async(messages, self.fast_model, tools, tool_choice)
-                raise ValueError(f"Unsupported AI Provider: {provider}")
+                return await self._call_ollama_async(messages, self.ollama_model, tools, tool_choice)
         except Exception as e:
-            logger.error(f"[ModelRouter] Failed to generate response: {e}")
+            logger.error(f"[ModelRouter] Failed to generate response with {provider}: {e}")
+            if provider != "ollama":
+                try:
+                    logger.warning(f"[ModelRouter] Falling back to Ollama {self.ollama_model}")
+                    return await self._call_ollama_async(messages, self.ollama_model, tools, tool_choice)
+                except Exception:
+                    pass
             err_s = str(e)
             if "401" in err_s or "invalid_api_key" in err_s:
                 return None, "Cloud API key khoti ke expire chhe. Offline Ollama vaparva mate 'offline' lakho."
@@ -241,34 +248,30 @@ class ModelRouter:
         return response, response.choices[0].message.content
 
     async def _call_gemini_async(self, messages, model_name, tools=None, tool_choice=None):
-        import google.generativeai as genai
+        """Call Gemini via Google's official OpenAI-compatible endpoint so tool_calls work identically."""
+        import openai
         if not self.gemini_key:
             return None, "Error: GEMINI_API_KEY is not set."
-            
-        genai.configure(api_key=self.gemini_key)
-        
-        system_instruction = None
-        gemini_messages = []
-        for msg in messages:
-            if msg["role"] == "system":
-                system_instruction = msg["content"]
-            elif msg["role"] == "user":
-                if isinstance(msg["content"], list):
-                    text_parts = [c["text"] for c in msg["content"] if c["type"] == "text"]
-                    for c in msg["content"]:
-                        if c["type"] == "image_url":
-                            head, data = c["image_url"]["url"].split(",", 1)
-                            text_parts.append({"mime_type": head[5:].split(";")[0], "data": base64.b64decode(data)})
-                    gemini_messages.append({"role": "user", "parts": text_parts})
-                else:
-                    gemini_messages.append({"role": "user", "parts": [msg["content"]]})
-            elif msg["role"] == "assistant":
-                gemini_messages.append({"role": "model", "parts": [msg.get("content", "")]})
-                
-        model = genai.GenerativeModel(model_name=model_name, system_instruction=system_instruction)
+
+        client = openai.AsyncOpenAI(
+            api_key=self.gemini_key,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        )
+        kwargs = {
+            "model": model_name or self.gemini_model,
+            "messages": messages,
+            "temperature": 0.7,
+        }
+        if tools:
+            kwargs["tools"] = tools
+            if tool_choice:
+                kwargs["tool_choice"] = tool_choice
         try:
-            response = await model.generate_content_async(gemini_messages)
-            return response, response.text
+            response = await client.chat.completions.create(**kwargs)
+            message = response.choices[0].message
+            if getattr(message, "tool_calls", None):
+                return response, message
+            return response, message.content
         except Exception as e:
             logger.error(f"Gemini API Error: {e}")
             return None, f"Error: {e}"

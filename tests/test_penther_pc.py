@@ -1122,3 +1122,121 @@ def test_bhag_a_voice_and_bhag_b_chrome_profiles(tmp_path: Path):
          patch("glob.glob", return_value=[]), \
          patch("winreg.OpenKey", side_effect=FileNotFoundError("no command")):
         assert wa.has_app() is False
+
+
+def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_path: Path):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from core.model_router.router import ModelRouter
+    from core.pipeline.chat_pipeline import _TOOL_SCHEMAS
+    from core.tool_manager.manager import tool_manager
+
+    # 1. All 25 local functions registered & exposed in _TOOL_SCHEMAS
+    schema_names = {t["function"]["name"] for t in _TOOL_SCHEMAS}
+    assert len(schema_names) >= 25
+    for name in ("open_app", "close_app", "whatsapp_open", "whatsapp_chat", "youtube_play", "set_brightness", "add_task", "list_tasks", "add_reminder", "save_memory", "recall_memory", "search_files", "get_weather", "get_news", "get_time", "morning_brief", "pc_health", "lock_pc", "delete_file", "shutdown_pc"):
+        assert name in schema_names
+        assert tool_manager.get_tool(name) is not None
+
+    # 2. Gemini -> Ollama automatic fallback on error / rate limit
+    router = ModelRouter()
+    router.default_provider = "gemini"
+    router.gemini_key = "fake-key"
+    router.ollama_enabled = True
+    with patch.object(router, "_call_gemini_async", new=AsyncMock(return_value=(None, "Error: 429 quota exceeded"))), \
+         patch.object(router, "_call_ollama_async", new=AsyncMock(return_value=(None, "Ollama fallback OK"))) as mock_ol:
+        _, out = asyncio.run(router.generate_async([{"role": "user", "content": "hi"}], tools=_TOOL_SCHEMAS))
+        assert out == "Ollama fallback OK"
+        mock_ol.assert_awaited_once()
+
+    # 3. 6-step tool-calling loop + <untrusted_data> + code-level confirm guard
+    pipe = CoreChatPipeline()
+    tc1 = SimpleNamespace(id="c1", function=SimpleNamespace(name="get_weather", arguments='{"city":"Surat"}'))
+    tc2 = SimpleNamespace(id="c2", function=SimpleNamespace(name="add_task", arguments='{"text":"carry umbrella"}'))
+    step1_msg = SimpleNamespace(tool_calls=[tc1], content="")
+    step2_msg = SimpleNamespace(tool_calls=[tc2], content="")
+    step3_msg = "Surat ma varsad chhe, etle umbrella ni task add kari didhi chhu."
+
+    seen_msgs = []
+    async def _fake_gen(msgs, **_kw):
+        seen_msgs.append([dict(m) for m in msgs])
+        if len(seen_msgs) == 1:
+            return None, step1_msg
+        if len(seen_msgs) == 2:
+            return None, step2_msg
+        return None, step3_msg
+
+    with patch.object(pipe.router, "generate_async", side_effect=_fake_gen), \
+         patch("core.services.daily_assistant.get_weather", return_value="Surat 25C Rain"), \
+         patch("ui.penther_pc.services.DATA_DIR", tmp_path), \
+         patch("ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"):
+        res = pipe.process("check surat weather and add umbrella task if needed")
+        assert "umbrella" in res["reply"].lower()
+        assert len(seen_msgs) == 3
+        tool_msgs = [m for m in seen_msgs[1] if m.get("role") == "tool"]
+        assert "<untrusted_data source=\"get_weather\">" in tool_msgs[0]["content"]
+
+    # Code-level confirm guard even when LLM calls lock_pc / delete_file / shutdown_pc / whatsapp send
+    tc_lock = SimpleNamespace(id="cl", function=SimpleNamespace(name="lock_pc", arguments="{}"))
+    with patch.object(pipe.router, "generate_async", new=AsyncMock(return_value=(None, SimpleNamespace(tool_calls=[tc_lock], content="")))), \
+         patch("ctypes.windll.user32.LockWorkStation", create=True) as mock_lock:
+        r_lk = pipe.process("please secure my workstation")
+        assert "lock karu?" in r_lk["reply"].lower()
+        mock_lock.assert_not_called()
+        pipe.process("na")
+
+    # 4. 30 varied command phrasings score check
+    varied_30 = [
+        ("open notepad", "open_app"),
+        ("notepad kholo", "open_app"),
+        ("please launch calculator", "open_app"),
+        ("close notepad", None),
+        ("notepad bandh kari de", None),
+        ("play kesariya song on youtube", "youtube_play"),
+        ("youtube par arijit singh song chalav", "youtube_play"),
+        ("open whatsapp", "whatsapp_chat"),
+        ("whatsapp kholo", "whatsapp_chat"),
+        ("whatsapp ma niket darji ne message mokal ke hu avu", "whatsapp_chat"),
+        ("niket darji ne whatsapp kar ke hello", "whatsapp_chat"),
+        ("volume up", "volume_up"),
+        ("awaj vadharo", "volume_up"),
+        ("awaj ochho", "volume_down"),
+        ("mute", "mute"),
+        ("screenshot", "screenshot"),
+        ("screenshot lo", "screenshot"),
+        ("add task buy milk", "task_add"),
+        ("task add kar finish report", "task_add"),
+        ("list tasks", "task_list"),
+        ("remind me to call mom at 5 pm", "reminder_add"),
+        ("yaad apavje 9 vage meeting che", "reminder_add"),
+        ("remember my car is GJ01", "memory_save"),
+        ("pin 1234 yaad rakh", "memory_save"),
+        ("mari car su chhe?", "memory_recall"),
+        ("search file notes.txt", "file_search"),
+        ("aaj nu weather", "weather"),
+        ("aaj na news", "news"),
+        ("ketla vagya", "local_info"),
+        ("lock pc", "confirm_sensitive"),
+    ]
+    passed_30 = 0
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), \
+         patch("ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"), \
+         patch("core.tool_manager.manager.tool_manager.execute_tool", return_value={"success": True, "message": "ok"}), \
+         patch("core.services.daily_assistant.close_pc_app", return_value=(False, "not open")), \
+         patch("core.services.daily_assistant.search_pc_files", return_value=[]), \
+         patch("core.services.daily_assistant.get_weather", return_value="Ahmedabad 28C"), \
+         patch("core.services.daily_assistant.get_news", return_value=["Top 1"]), \
+         patch("webbrowser.open"), \
+         patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=[]), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)), \
+         patch("ui.penther_pc.whatsapp.open_web"), \
+         patch("ui.penther_pc.whatsapp.prepare", return_value="Niket Darji"):
+        for cmd, expected_act in varied_30:
+            pipe._pending_whatsapp = None
+            pipe._pending_action = None
+            out = pipe.process(cmd)
+            if out["action"] == expected_act and out["reply"]:
+                passed_30 += 1
+    assert passed_30 == 30, f"Expected 30/30, got {passed_30}/30"
