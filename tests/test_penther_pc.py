@@ -867,3 +867,53 @@ def test_phase3_samajdari_and_prefixed_whatsapp_fixes():
         assert "lock karu?" in r_mlock["reply"].lower()
         mock_lock.assert_not_called()
         pipe.process("na")
+
+
+def test_phase4_ollama_config_context_and_persona():
+    from unittest.mock import AsyncMock
+    from core.model_router.router import ModelRouter
+
+    with patch.dict("os.environ", {}, clear=False), \
+         patch("core.model_router.router.settings.get", side_effect=lambda k, d=None: d if k == "OLLAMA_MODEL" else None):
+        router = ModelRouter()
+    assert router.default_provider == "ollama"
+    assert router.ollama_enabled is True
+    assert router.ollama_model == "gemma4:e2b"
+
+    # Verify _call_ollama_async passes keep_alive=-1 and think=False
+    captured_kwargs = {}
+
+    class _FakeCompletions:
+        async def create(self, **kwargs):
+            captured_kwargs.update(kwargs)
+            msg = type("Msg", (), {"tool_calls": None, "content": "Hu majama chhu Parth!"})()
+            ch = type("Choice", (), {"message": msg})()
+            return type("Resp", (), {"choices": [ch]})()
+
+    class _FakeClient:
+        def __init__(self, **_kw):
+            self.chat = type("Chat", (), {"completions": _FakeCompletions()})()
+
+    import asyncio
+    with patch("openai.AsyncOpenAI", _FakeClient):
+        _, out = asyncio.run(router._call_ollama_async([{"role": "user", "content": "kem chhe?"}], "gemma4:e2b"))
+    assert out == "Hu majama chhu Parth!"
+    assert captured_kwargs.get("extra_body") == {"keep_alive": -1, "think": False}
+
+    # Verify CoreChatPipeline sends last 10 messages + saved memory + Panther persona
+    pipe = CoreChatPipeline(router=router)
+    mock_gen = AsyncMock(return_value=(None, "Hu tari friend Panther chhu, tension na le!"))
+    with patch.object(pipe.router, "generate_async", new=mock_gen), \
+         patch("memory.db_manager.db.get_recent_history", return_value=[{"role": "user", "content": f"m{i}"} for i in range(10)]) as mock_hist, \
+         patch("memory.db_manager.db.get_top_facts", return_value=["Bike GJ01AB1234"]), \
+         patch("memory.db_manager.db.get_notes", return_value=[{"content": "Interview tomorrow"}]):
+        r = pipe.process("aaje maro mood kharab che")
+        mock_hist.assert_called_once_with(limit=10)
+        sent_msgs = mock_gen.call_args[0][0]
+        sys_prompt = sent_msgs[0]["content"]
+        assert "Panther" in sys_prompt
+        assert "stri-vachak" in sys_prompt
+        assert "Bike GJ01AB1234" in sys_prompt
+        assert "Interview tomorrow" in sys_prompt
+        assert len(sent_msgs) == 11  # 1 system + 10 history
+        assert "Panther" in r["reply"]

@@ -18,9 +18,9 @@ class ModelRouter:
                 pass
         self.anthropic_key = settings.get("ANTHROPIC_API_KEY")
 
-        # Default to cloud LLM; start Ollama only if user explicitly chose offline
+        # Phase 4: offline Ollama mode by default with gemma4:e2b (8GB RAM tier)
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
-        self.ollama_model = settings.get("OLLAMA_MODEL", "qwen2.5:1.5b")
+        self.ollama_model = settings.get("OLLAMA_MODEL", "gemma4:e2b")
         self.ollama_vision_model = settings.get("OLLAMA_VISION_MODEL", "moondream")
         user_mode = ""
         try:
@@ -28,7 +28,7 @@ class ModelRouter:
             user_mode = (db.get_preference("ai_mode") or "").lower().strip()
         except Exception:
             pass
-        self.ollama_enabled = user_mode == "offline"
+        self.ollama_enabled = (user_mode != "cloud")
 
         if self.ollama_enabled:
             self.default_provider = "ollama"
@@ -158,7 +158,8 @@ class ModelRouter:
         kwargs = {
             "model": model_name,
             "messages": messages,
-            "temperature": 0.7
+            "temperature": 0.7,
+            "extra_body": {"keep_alive": -1, "think": False},
         }
         if tools:
             kwargs["tools"] = tools
@@ -188,7 +189,8 @@ class ModelRouter:
                 model=model_name,
                 messages=messages,
                 temperature=0.7,
-                stream=True
+                extra_body={"keep_alive": -1, "think": False},
+                stream=True,
             )
             async for chunk in stream:
                 if chunk.choices[0].delta.content is not None:
@@ -209,7 +211,8 @@ class ModelRouter:
                 model=model_name,
                 messages=messages,
                 temperature=0.7,
-                stream=True
+                extra_body={"keep_alive": -1, "think": False},
+                stream=True,
             )
             async for chunk in stream:
                 if chunk.choices[0].delta.content is not None:
@@ -227,7 +230,8 @@ class ModelRouter:
         kwargs = {
             "model": model_name,
             "messages": messages,
-            "temperature": 0.7
+            "temperature": 0.7,
+            "extra_body": {"keep_alive": -1, "think": False},
         }
         if tools:
             kwargs["tools"] = tools

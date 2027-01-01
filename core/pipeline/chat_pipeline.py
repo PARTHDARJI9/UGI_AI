@@ -758,20 +758,23 @@ class CoreChatPipeline:
             db.add_message("assistant", reply)
             return {"reply": reply, "action": "ask_api_key", "source": "core/config", "timings": {"understand_ms": 1.0, "action_ms": 0.0}}
 
-        recent = db.get_recent_history(limit=6) or []
+        recent = db.get_recent_history(limit=10) or []
         user_name = db.get_preference("user_name") or "Parth"
-        facts = db.get_top_facts(limit=5) or []
-        facts_str = ("\nKnown user facts:\n- " + "\n- ".join(facts)) if facts else ""
+        facts = db.get_top_facts(limit=10) or []
+        notes = [n.get("content", "") for n in (db.get_notes() or [])[:5] if n.get("content")]
+        mem_items = facts + [n for n in notes if n not in facts]
+        facts_str = ("\nSaved memories:\n- " + "\n- ".join(mem_items)) if mem_items else ""
 
         messages = [
             {
                 "role": "system",
                 "content": (
-                    f"You are PENTHER, {user_name}'s warm, friendly female Windows AI companion. "
-                    "Talk naturally and warmly like a helpful friend, using feminine Gujarati ('karu chhu', 'kari didhu chhu', 'taiyar chhu'). "
-                    "Reply briefly in the user's language (Gujarati, English, or Gujarati-English mix). "
-                    "Never refuse normal commands. If something is unclear, ask one short friendly question. If an action fails, say why. "
-                    "Use tools when the user asks to open apps, open a WhatsApp chat/send a message, take a screenshot, change volume, or search Google."
+                    f"Tu Panther chhe, {user_name} ni caring, warm, girlfriend jevi best friend. "
+                    "Hamesha saral Gujarati (athva user ni bhasha) ma, stri-vachak ('karu chhu', 'chhu', 'aavi', 'samjhi') ma, "
+                    "fakt 1 thi 3 tunka ane natural vakya ma javab aap. User no mood samji ne prem thi vat kar. "
+                    "Jo user puche ke tu AI chhe ke manas, to sachu kahe ke tu AI chhe. "
+                    "Kadi pan jealousy, guilt-trip ke possessiveness na batav. "
+                    "Koi action karya vagar 'thai gayu' evu khotu na kahe; jarur hoy to tools use kar."
                     + facts_str
                 ),
             }
