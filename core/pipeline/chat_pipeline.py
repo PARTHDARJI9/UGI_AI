@@ -254,13 +254,13 @@ class CoreChatPipeline:
             return pilot_engine.run_task(raw, router=self.router), "pilot_run"
 
         # Volume / Mute
-        if any(k in clean for k in ("volume up", "increase volume", "awaj vadhar", "awaj vadharo", "sound up")):
+        if any(k in clean for k in ("volume up", "increase volume", "awaj vadhar", "awaj vadharo", "sound up", "અવાજ વધાર")):
             res = tool_manager.execute_tool("volume_up")
             return self._tool_reply(res, "Awaj vadhaari didho chhu."), "volume_up"
-        if any(k in clean for k in ("volume down", "decrease volume", "awaj ochho", "sound down")):
+        if any(k in clean for k in ("volume down", "decrease volume", "awaj ochho", "awaj ocho", "awaj ochi", "awaj ochhi", "sound down", "અવાજ ઓછો")):
             res = tool_manager.execute_tool("volume_down")
             return self._tool_reply(res, "Awaj ochho kari didho chhu."), "volume_down"
-        if clean in ("mute", "unmute", "mute audio", "awaj bandh kar", "awaj bandh karo"):
+        if clean in ("mute", "unmute", "mute audio", "awaj bandh kar", "awaj bandh karo", "મ્યૂટ"):
             res = tool_manager.execute_tool("mute")
             return self._tool_reply(res, "Audio mute/unmute kari didhu chhu."), "mute"
 
@@ -286,16 +286,16 @@ class CoreChatPipeline:
             return f"Reminder save kari didhu chhu: '{item}'.", "reminder_add"
 
         # Brightness control (honest if PC/monitor does not support it)
-        m_bright_num = re.search(r"(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*(?:%|kar|karo)?", clean)
+        m_bright_num = re.search(r"(?:set\s+)?(?:brightness|બ્રાઇટનેસ)\s+(?:to\s+)?(\d{1,3})\s*(?:%|kar|karo|કરો)?", clean)
         if m_bright_num:
             from core.services.daily_assistant import set_pc_brightness
             ok, msg = set_pc_brightness(level=int(m_bright_num.group(1)))
             return msg, ("brightness" if ok else None)
-        if any(k in clean for k in ("brightness up", "increase brightness", "brightness vadhar")):
+        if any(k in clean for k in ("brightness up", "increase brightness", "brightness vadhar", "બ્રાઇટનેસ વધાર")):
             from core.services.daily_assistant import set_pc_brightness
             ok, msg = set_pc_brightness(delta=15)
             return msg, ("brightness" if ok else None)
-        if any(k in clean for k in ("brightness down", "decrease brightness", "brightness ochhi", "brightness kam")):
+        if any(k in clean for k in ("brightness down", "decrease brightness", "brightness ochhi", "brightness ochi", "brightness ochho", "brightness ocho", "brightness kam", "બ્રાઇટનેસ ઓછી")):
             from core.services.daily_assistant import set_pc_brightness
             ok, msg = set_pc_brightness(delta=-15)
             return msg, ("brightness" if ok else None)
@@ -303,18 +303,19 @@ class CoreChatPipeline:
         # Tasks: add / list
         m_task_add = re.match(
             r"^(?:add\s+task\s+(?P<t1>.+)|task\s+add\s+kar(?:o)?\s+(?P<t2>.+)|"
-            r"mara\s+task\s+ma\s+(?P<t3>.+?)\s+add\s+kar(?:o)?|new\s+task\s+(?P<t4>.+))$",
+            r"mara\s+task\s+ma\s+(?P<t3>.+?)\s+add\s+kar(?:o)?|new\s+task\s+(?P<t4>.+)|"
+            r"ટાસ્ક\s+એડ\s+કર(?:ો)?\s+(?P<t5>.+))$",
             raw.strip(),
             re.IGNORECASE,
         )
         if m_task_add:
-            item = (m_task_add.group("t1") or m_task_add.group("t2") or m_task_add.group("t3") or m_task_add.group("t4") or "").strip(" .!?")
+            item = (m_task_add.group("t1") or m_task_add.group("t2") or m_task_add.group("t3") or m_task_add.group("t4") or m_task_add.group("t5") or "").strip(" .!?")
             store = PersistenceService()
             tasks = store.state.setdefault("tasks", [])
             tasks.append({"text": item, "done": False})
             store.save()
             return f"Task add kari didhu chhu: '{item}'.", "task_add"
-        if clean in ("list tasks", "show tasks", "mara tasks", "mara tasks batav", "tasks su chhe", "pending tasks"):
+        if re.fullmatch(r"(?:list\s+tasks?|show\s+tasks?|mara\s+tasks?(?:\s+batav(?:o)?)?|tasks?\s+(?:su|shu)\s+(?:chhe|che)|pending\s+tasks?|ટાસ્ક\s+બતાવ(?:ો)?)", clean):
             store = PersistenceService()
             pending = [
                 t.get("text", str(t)) if isinstance(t, dict) else str(t)
@@ -328,23 +329,25 @@ class CoreChatPipeline:
         # Memory / Notes: save & recall
         m_mem_save = re.match(
             r"^(?:remember\s+(?:that\s+)?(?P<f1>.+)|yaad\s+rakh(?:je)?\s+(?P<f2>.+)|"
-            r"save\s+note\s+(?P<f3>.+)|note\s+save\s+kar(?:o)?\s+(?P<f4>.+))$",
+            r"save\s+note\s+(?P<f3>.+)|note\s+save\s+kar(?:o)?\s+(?P<f4>.+)|"
+            r"યાદ\s+રાખ(?:જે|ો)?\s+(?P<f5>.+))$",
             raw.strip(),
             re.IGNORECASE,
         )
         if m_mem_save:
-            fact = (m_mem_save.group("f1") or m_mem_save.group("f2") or m_mem_save.group("f3") or m_mem_save.group("f4") or "").strip(" .!?")
+            fact = (m_mem_save.group("f1") or m_mem_save.group("f2") or m_mem_save.group("f3") or m_mem_save.group("f4") or m_mem_save.group("f5") or "").strip(" .!?")
             db.save_fact(fact)
             db.save_note(fact[:40], fact)
             return f"Yaad rakhi lidhu chhu: '{fact}'.", "memory_save"
 
         m_mem_recall = re.match(
-            r"^(?:mari\s+(?P<q1>.+?)\s+(?:su|shu)\s+chhe|what\s+is\s+my\s+(?P<q2>.+)|"
-            r"recall\s+(?P<q3>.+)|show\s+notes|my\s+memory|me\s+su\s+yaad\s+rakhavyu\s+hatu)$",
+            r"^(?:mari\s+(?P<q1>.+?)\s+(?:su|shu)\s+(?:chhe|che)|what\s+is\s+my\s+(?P<q2>.+)|"
+            r"recall\s+(?P<q3>.+)|show\s+notes|my\s+memory|me\s+su\s+yaad\s+rakhavyu\s+hatu|"
+            r"મારી\s+(?P<q4>.+?)\s+શું\s+છે)$",
             clean,
         )
         if m_mem_recall:
-            q = (m_mem_recall.group("q1") or m_mem_recall.group("q2") or m_mem_recall.group("q3") or "").strip()
+            q = (m_mem_recall.group("q1") or m_mem_recall.group("q2") or m_mem_recall.group("q3") or m_mem_recall.group("q4") or "").strip()
             facts = db.get_all_facts() or []
             notes = [n.get("content", "") for n in (db.get_notes() or [])]
             pool = facts + [n for n in notes if n and n not in facts]
@@ -360,13 +363,14 @@ class CoreChatPipeline:
         # Local PC File Search (MUST run before web_search)
         m_file = re.match(
             r"^(?:find\s+file\s+(?P<f1>.+)|search\s+file\s+(?P<f2>.+)|"
-            r"mara\s+pc\s+ma\s+(?P<f3>.+?)\s+file\s+shodh(?:o)?|pc\s+ma\s+(?P<f4>.+?)\s+file\s+shodh(?:o)?)$",
+            r"mara\s+pc\s+ma\s+(?P<f3>.+?)\s+file\s+shodh(?:o)?|pc\s+ma\s+(?P<f4>.+?)\s+file\s+shodh(?:o)?|"
+            r"(?P<f5>.+?)\s+ફાઇલ\s+શોધ(?:ો)?)$",
             raw.strip(),
             re.IGNORECASE,
         )
         if m_file:
             from core.services.daily_assistant import search_pc_files
-            fname = (m_file.group("f1") or m_file.group("f2") or m_file.group("f3") or m_file.group("f4") or "").strip(" .!?'\"")
+            fname = (m_file.group("f1") or m_file.group("f2") or m_file.group("f3") or m_file.group("f4") or m_file.group("f5") or "").strip(" .!?'\"")
             hits = search_pc_files(fname)
             if not hits:
                 return f"PC ma '{fname}' naam ni koi file mali nathi.", "file_search"
@@ -387,7 +391,7 @@ class CoreChatPipeline:
 
         # Close App (graceful WM_CLOSE, never force-kill)
         m_close = re.match(
-            r"^(?:close|exit)\s+(?P<c1>.+)$|^(?P<c2>.+?)\s+(?:bandh\s+kar|bandh\s+karo|close\s+karo)$",
+            r"^(?:close|exit)\s+(?P<c1>.+)$|^(?P<c2>.+?)\s+(?:bandh\s+kar|bandh\s+karo|bandh\s+kari\s+d[eo]|close\s+karo|બંધ\s+કર(?:ો|ી\s+દે)?)$",
             raw.strip(),
             re.IGNORECASE,
         )
@@ -485,12 +489,17 @@ class CoreChatPipeline:
     def _is_fake_action_claim(text: str) -> bool:
         """Detect when an LLM claims an action was performed without any tool running."""
         low = (text or "").lower()
+        if re.search(
+            r"\b(?:closed|opened|task saved|task added|reminder set|reminder added|"
+            r"brightness\b.*\b(?:up|down|kari)|lock\s+(?:pc|screen)|"
+            r"kholyu\s+chhu|kari\s+didhu|thai\s+gayu|mokli\s+didho)\b",
+            low,
+        ):
+            return True
         return bool(
             re.search(
-                r"\b(?:closed|opened|task saved|task added|reminder set|reminder added|"
-                r"brightness\b.*\b(?:up|down|kari)|lock\s+(?:pc|screen)|"
-                r"kholyu\s+chhu|kari\s+didhu|thai\s+gayu|mokli\s+didho)\b",
-                low,
+                r"(?:બંધ\s+કર્યું|ખોલ્યું|લોક\s+કર્યું|સેવ\s+કર્યું|મોકલ્યું|વધાર્યું|ઓછું\s+કર્યું|કરી\s+દીધું|થઈ\s+ગયું)",
+                text or "",
             )
         )
 
@@ -616,7 +625,7 @@ class CoreChatPipeline:
             self._pending_whatsapp = None
             if low in yes_words:
                 try:
-                    wa.send()
+                    wa.send(pending["name"])
                     reply = f"{pending['name']} ne message mokli didho chhe."
                 except RuntimeError as exc:
                     reply = str(exc)

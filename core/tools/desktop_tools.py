@@ -32,7 +32,7 @@ def _whatsapp_chat(contact_name: str = "", message_text: str = "", confirmed: bo
     try:
         saved = wa.prepare(contact_name, message_text)
         if confirmed:
-            wa.send()
+            wa.send(saved)
             return f"{saved} ne message mokli didho chhe."
         return f"{saved} ne message lakhyo chhe. Mokalu?"
     except RuntimeError as exc:

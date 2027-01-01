@@ -713,3 +713,82 @@ def test_phase2_local_commands_and_whatsapp_verify(tmp_path: Path):
             r_l2 = pipe.process("ha")
             assert "lock kari didhu" in r_l2["reply"].lower()
             mock_lock.assert_called_once()
+
+
+def test_pre_phase3_fixes_whatsapp_header_close_gujarati_and_fake_claims(tmp_path: Path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from core.services.daily_assistant import close_pc_app
+    from ui.penther_pc import whatsapp as wa
+
+    # 1. "ha" confirmation passes expected contact name to wa.send(name)
+    pipe = CoreChatPipeline()
+    with patch("ui.penther_pc.whatsapp.prepare", return_value="Niket Darji"), \
+         patch("ui.penther_pc.whatsapp.send") as mock_send:
+        r_prep = pipe.process("niket darji ne whatsapp kar ke hello")
+        assert "Mokalu?" in r_prep["reply"]
+        r_yes = pipe.process("ha")
+        assert "mokli didho" in r_yes["reply"]
+        mock_send.assert_called_once_with("Niket Darji")
+
+    # 2. verify_chat_open checks ONLY header (ignores EditControl/ListItemControl & left pane)
+    fake_rect = SimpleNamespace(left=0, top=0, right=1200, bottom=800)
+    search_box = SimpleNamespace(ControlTypeName="EditControl", Name="Niket Darji", BoundingRectangle=SimpleNamespace(left=400, top=50))
+    chat_list_item = SimpleNamespace(ControlTypeName="ListItemControl", Name="Niket Darji", BoundingRectangle=SimpleNamespace(left=50, top=100))
+    wrong_header = SimpleNamespace(ControlTypeName="TextControl", Name="Other Person", BoundingRectangle=SimpleNamespace(left=450, top=60))
+    right_header = SimpleNamespace(ControlTypeName="TextControl", Name="Niket Darji", BoundingRectangle=SimpleNamespace(left=450, top=60))
+
+    fake_auto_fail = SimpleNamespace(
+        GetForegroundControl=lambda: SimpleNamespace(BoundingRectangle=fake_rect),
+        WalkControl=lambda ctrl, maxDepth=8: [(search_box, 1), (chat_list_item, 1), (wrong_header, 1)],
+    )
+    fake_auto_ok = SimpleNamespace(
+        GetForegroundControl=lambda: SimpleNamespace(BoundingRectangle=fake_rect),
+        WalkControl=lambda ctrl, maxDepth=8: [(search_box, 1), (right_header, 1)],
+    )
+    with patch("ui.penther_pc.whatsapp._focused", return_value=True), \
+         patch("pygetwindow.getActiveWindow", return_value=SimpleNamespace(title="WhatsApp")):
+        with patch.dict("sys.modules", {"uiautomation": fake_auto_fail}):
+            assert wa.verify_chat_open("Niket Darji", phone="+919876543210") is False
+        with patch.dict("sys.modules", {"uiautomation": fake_auto_ok}):
+            assert wa.verify_chat_open("Niket Darji", phone="+919876543210") is True
+
+    # 3. close_pc_app rejects 1-char "a" and verifies window actually closed
+    ok_short, _ = close_pc_app("a")
+    assert ok_short is False
+
+    win_open = SimpleNamespace(title="Untitled - Notepad", close=lambda: None)
+    with patch("pygetwindow.getAllWindows", side_effect=[[win_open], [win_open]]), \
+         patch("time.sleep"):
+        ok_still, msg_still = close_pc_app("notepad")
+        assert ok_still is False
+        assert "khullu chhe" in msg_still
+
+    with patch("pygetwindow.getAllWindows", side_effect=[[win_open], []]), \
+         patch("time.sleep"):
+        ok_closed, _ = close_pc_app("notepad")
+        assert ok_closed is True
+
+    # 4. che/chhe, Gujarati script, bandh kari de, ochi/ochhi
+    with patch("core.services.daily_assistant.close_pc_app", return_value=(True, "'notepad' bandh kari didhu chhu.")) as mock_cl:
+        r_g1 = pipe.process("notepad bandh kari de")
+        assert r_g1["action"] == "close_app"
+        mock_cl.assert_called_with("notepad")
+
+    with patch("core.services.daily_assistant.set_pc_brightness", return_value=(False, "Unsupported")) as mock_br:
+        pipe.process("brightness ochi kar")
+        mock_br.assert_called_with(delta=-15)
+
+    r_mem = pipe.process("mari bike number su che?")
+    assert r_mem["action"] == "memory_recall"
+
+    # 5. _is_fake_action_claim catches Gujarati claims, does NOT block normal chat
+    assert CoreChatPipeline._is_fake_action_claim("મેં નોટપેડ બંધ કર્યું છે.") is True
+    assert CoreChatPipeline._is_fake_action_claim("હું મજામાં છું Parth!") is False
+    with patch.object(
+        pipe.router,
+        "generate_async",
+        new=AsyncMock(return_value=(None, "હું મજામાં છું Parth!")),
+    ):
+        r_chat = pipe.process("તું કેમ છે?")
+        assert "મજામાં છું" in r_chat["reply"]

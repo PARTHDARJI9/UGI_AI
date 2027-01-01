@@ -124,10 +124,13 @@ def get_routine_steps(name: str) -> list[str] | None:
 
 
 def close_pc_app(app_name: str) -> tuple[bool, str]:
-    """Gracefully close matching open application windows (never force-kills)."""
+    """Gracefully close matching open application windows (whole-name match, verified closed)."""
+    import re
+    import time
+
     q = (app_name or "").strip().lower()
-    if not q:
-        return False, "Kayu app bandh karvu chhe e lakho."
+    if len(q) < 2:
+        return False, "Kayu app bandh karvu chhe e aakhu naam lakho."
     aliases = {
         "chrome": "google chrome",
         "vscode": "visual studio code",
@@ -136,23 +139,33 @@ def close_pc_app(app_name: str) -> tuple[bool, str]:
         "edge": "microsoft edge",
     }
     target = aliases.get(q, q)
+    pat_t = re.compile(rf"(?<![a-z0-9]){re.escape(target)}(?![a-z0-9])")
+    pat_q = re.compile(rf"(?<![a-z0-9]){re.escape(q)}(?![a-z0-9])")
+
+    def _find_matches(wins):
+        return [
+            w for w in wins
+            if (w.title or "").strip() and (pat_t.search(w.title.lower()) or pat_q.search(w.title.lower()))
+        ]
+
     try:
         import pygetwindow
-        matches = [
-            w for w in pygetwindow.getAllWindows()
-            if (w.title or "").strip() and (target in w.title.lower() or q in w.title.lower())
-        ]
+        matches = _find_matches(pygetwindow.getAllWindows())
         if not matches:
             return False, f"'{app_name}' ni koi open window mali nathi."
-        closed = 0
+        closed_req = 0
         for w in matches:
             try:
                 w.close()
-                closed += 1
+                closed_req += 1
             except Exception:
                 pass
-        if closed == 0:
+        if closed_req == 0:
             return False, f"'{app_name}' close na thayu."
+        time.sleep(0.35)
+        still_open = _find_matches(pygetwindow.getAllWindows())
+        if still_open:
+            return False, f"'{app_name}' haju khullu chhe (save dialog hoy to check karo)."
         return True, f"'{app_name}' bandh kari didhu chhu."
     except Exception as exc:
         return False, f"App close karva ma error aavi: {exc}"

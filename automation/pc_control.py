@@ -490,7 +490,7 @@ class PCController:
         try:
             saved = wa.prepare(target, message)
             if confirmed:
-                wa.send()
+                wa.send(saved)
                 return f"{saved} ne message mokli didho chhe."
             return f"{saved} ne message lakhyo chhe. Mokalu?"
         except RuntimeError as exc:

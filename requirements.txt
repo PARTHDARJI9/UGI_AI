@@ -16,6 +16,7 @@ python-multipart
 opencv-python
 screen-brightness-control
 pygetwindow
+uiautomation
 edge-tts
 gTTS
 pygame-ce
