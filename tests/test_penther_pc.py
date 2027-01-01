@@ -572,6 +572,8 @@ def test_natural_gujarati_news_weather_whatsapp_and_date():
         mock_w.assert_called_with("surat")
 
     with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=[]), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)), \
          patch("ui.penther_pc.whatsapp.open_web") as mock_wa:
         r4 = pipe.process("open whatsapp")
         assert r4["action"] == "whatsapp_chat"
@@ -834,6 +836,8 @@ def test_phase3_samajdari_and_prefixed_whatsapp_fixes():
 
     # 5. Typo fixes: "opne watsap" & "volme upp"
     with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=[]), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)), \
          patch("ui.penther_pc.whatsapp.open_web") as mock_wa_web:
         r_t1 = pipe.process("opne watsap")
         assert r_t1["action"] == "whatsapp_chat"
@@ -1022,3 +1026,93 @@ def test_phase6_security_localhost_login_no_0000_and_no_raw_shell():
     launch_txt = (repo_root / "launch_ugi.py").read_text(encoding="utf-8")
     assert 'host="127.0.0.1", port=8085' in launch_txt
     assert 'host="127.0.0.1", port=5000' in launch_txt
+
+
+def test_bhag_a_voice_and_bhag_b_chrome_profiles(tmp_path: Path):
+    import json as _json
+    from types import SimpleNamespace
+    from memory.db_manager import db
+    from ui.penther_pc import voice as vmod
+    from ui.penther_pc import whatsapp as wa
+
+    # --- BHAG A: Natural Voice ---
+    assert vmod.DEFAULT_EDGE_RATE == "+0%"
+    cleaned = vmod._clean_for_speech(r"Check https://example.com and C:\Users\Parth\file.txt 😊 WhatsApp kholi didhu chhe.")
+    assert "https://" not in cleaned
+    assert "C:\\" not in cleaned
+    assert "😊" not in cleaned
+    assert "WhatsApp" in cleaned
+    assert "ખોલી" in cleaned
+
+    sents = vmod._split_sentences("પહેલું વાક્ય. બીજું વાક્ય! ત્રીજું વાક્ય?")
+    assert len(sents) == 3
+
+    # --- BHAG B: WhatsApp + Chrome Profiles ---
+    ls_file = tmp_path / "Local State"
+    ls_file.write_text(_json.dumps({
+        "profile": {
+            "info_cache": {
+                "Default": {"name": "Parth Personal", "user_name": "parth@gmail.com"},
+                "Profile 1": {"name": "Work Office", "user_name": "work@company.com"},
+            }
+        }
+    }), encoding="utf-8")
+
+    profs = wa.list_chrome_profiles(str(ls_file))
+    assert len(profs) == 2
+    assert profs[0]["email"] == "parth@gmail.com"
+    assert profs[1]["folder"] == "Profile 1"
+
+    # 1) App installed -> opens whatsapp:
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=True), \
+         patch("os.startfile") as mock_start:
+        st, _ = wa.open_whatsapp_smart()
+        assert st == "opened"
+        mock_start.assert_called_once_with("whatsapp:")
+
+    # 2) App NOT installed, 1 profile & tab already open -> activates existing tab (no new tab)
+    one_prof = [profs[0]]
+    fake_tab = {"window": SimpleNamespace(), "tab": SimpleNamespace(), "title": "WhatsApp - Google Chrome", "tab_name": "WhatsApp", "profile_folder": "Default"}
+    db.save_preference("whatsapp_chrome_profile", "")
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=one_prof), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([fake_tab], 1)), \
+         patch("ui.penther_pc.whatsapp.activate_chrome_tab") as mock_act, \
+         patch("subprocess.Popen") as mock_popen:
+        st, _ = wa.open_whatsapp_smart()
+        assert st == "opened"
+        mock_act.assert_called_once()
+        mock_popen.assert_not_called()
+
+    # 3) 2 profiles -> asks "Kaya Chrome ma kholu?" with names & emails
+    db.save_preference("whatsapp_chrome_profile", "")
+    pipe = CoreChatPipeline()
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=profs), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)):
+        r_ask = pipe.process("whatsapp open karo")
+        assert "Kaya Chrome ma kholu?" in r_ask["reply"]
+        assert "parth@gmail.com" in r_ask["reply"]
+        assert "work@company.com" in r_ask["reply"]
+
+    # 4) User selects by email -> saves preference & launches --profile-directory="Profile 1"
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=profs), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)), \
+         patch("ui.penther_pc.whatsapp._find_chrome_exe", return_value=r"C:\Chrome\chrome.exe"), \
+         patch("ui.penther_pc.whatsapp._wait_for_whatsapp"), \
+         patch("time.sleep"), \
+         patch("subprocess.Popen") as mock_popen:
+        r_pick = pipe.process("work@company.com")
+        assert "Work Office" in r_pick["reply"]
+        assert db.get_preference("whatsapp_chrome_profile") == "Profile 1"
+        mock_popen.assert_called_once_with(
+            [r"C:\Chrome\chrome.exe", "--profile-directory=Profile 1", "https://web.whatsapp.com"],
+            shell=False,
+        )
+
+    # 5) "bija Chrome ma kholo" clears choice & asks again
+    with patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=profs):
+        r_chg = pipe.process("bija Chrome ma kholo")
+        assert "Kaya Chrome ma kholu?" in r_chg["reply"]
+        assert db.get_preference("whatsapp_chrome_profile") == ""

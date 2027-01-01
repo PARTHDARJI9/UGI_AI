@@ -1,7 +1,7 @@
-"""WhatsApp command for PENTHER (Windows, WhatsApp Desktop).
-pip install pyautogui pyperclip pygetwindow
+"""WhatsApp command for PENTHER (Windows, WhatsApp Desktop & Chrome profiles).
+pip install pyautogui pyperclip pygetwindow uiautomation
 """
-import difflib, json, os, re, time, urllib.parse, webbrowser
+import difflib, json, os, re, subprocess, time, urllib.parse, webbrowser
 
 APP = r"(?:whats\s?app|વો?ટ્સ\s?(?:એ|ઍ)પ|વ્હો?ટ્સ\s?(?:એ|ઍ)પ|व्हाट्स\s?(?:ए|ऐ)प|वॉट्स\s?(?:ए|ऐ)प)"
 MSG = r"(?:msg|message|massage|mesej|મેસેજ|मैसेज|मेसेज|संदेश)"
@@ -88,26 +88,193 @@ def has_app():
         return False
 
 
-def open_web():
-    """Reuse the WhatsApp Web tab in Chrome; open a new one only if none is found."""
-    import pyautogui, pygetwindow
-    chrome = [x for x in pygetwindow.getAllWindows() if "Google Chrome" in x.title]
-    if chrome:
-        if chrome[0].isMinimized:
-            chrome[0].restore()
-        chrome[0].activate()
-        time.sleep(0.6)
-        if not _focused():
-            pyautogui.hotkey("ctrl", "shift", "a")  # Chrome tab search
-            time.sleep(0.8)
-            pyautogui.write("web.whatsapp", interval=0.03)
-            time.sleep(0.8)
-            pyautogui.press("enter")
-            time.sleep(1.0)
-            if not _focused():
-                pyautogui.press("esc")
-        if _focused():
+def list_chrome_profiles(local_state_path: str | None = None) -> list[dict]:
+    """Read ONLY profile name, email, and folder from Chrome User Data\\Local State (never cookies/passwords)."""
+    path = local_state_path or os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        cache = (data.get("profile") or {}).get("info_cache") or {}
+        out = []
+        for folder, info in cache.items():
+            if not isinstance(info, dict):
+                continue
+            out.append({
+                "folder": folder,
+                "name": (info.get("name") or folder).strip(),
+                "email": (info.get("user_name") or "").strip(),
+            })
+        return out
+    except Exception:
+        return []
+
+
+def match_chrome_profile(query: str, profiles: list[dict] | None = None) -> dict | None:
+    """Match user's reply (email, profile name, folder, or 1-based number) to a Chrome profile."""
+    profs = profiles if profiles is not None else list_chrome_profiles()
+    q = (query or "").strip().lower()
+    if not q or not profs:
+        return None
+    if q.isdigit():
+        idx = int(q) - 1
+        if 0 <= idx < len(profs):
+            return profs[idx]
+    for p in profs:
+        if q == (p["email"] or "").lower() or q == (p["name"] or "").lower() or q == (p["folder"] or "").lower():
+            return p
+    for p in profs:
+        if q in (p["email"] or "").lower() or q in (p["name"] or "").lower():
+            return p
+    return None
+
+
+def format_chrome_profiles(profiles: list[dict]) -> str:
+    lines = []
+    for i, p in enumerate(profiles, 1):
+        em = f" ({p['email']})" if p.get("email") else ""
+        lines.append(f"{i}. {p['name']}{em}")
+    return "\n".join(lines)
+
+
+def find_whatsapp_tabs_via_uia(profiles: list[dict] | None = None) -> tuple[list[dict], int]:
+    """Use UIAutomation to scan ALL tabs in ALL open Chrome windows for WhatsApp Web."""
+    profs = profiles if profiles is not None else list_chrome_profiles()
+    tabs: list[dict] = []
+    chrome_win_count = 0
+    try:
+        import uiautomation as auto
+        root = auto.GetRootControl()
+        for win in root.GetChildren():
+            wname = (getattr(win, "Name", "") or "").strip()
+            if "chrome" not in wname.lower():
+                continue
+            chrome_win_count += 1
+            matched_folder = None
+            for p in profs:
+                pname = (p.get("name") or "").lower()
+                if pname and pname in wname.lower():
+                    matched_folder = p["folder"]
+                    break
+            for el, _d in auto.WalkControl(win, maxDepth=10):
+                ctype = (getattr(el, "ControlTypeName", "") or "").lower()
+                if "tabitem" not in ctype:
+                    continue
+                tname = (getattr(el, "Name", "") or "").strip()
+                if "whatsapp" in tname.lower():
+                    tabs.append({
+                        "window": win,
+                        "tab": el,
+                        "title": wname,
+                        "tab_name": tname,
+                        "profile_folder": matched_folder,
+                    })
+    except Exception:
+        pass
+    return tabs, chrome_win_count
+
+
+def activate_chrome_tab(tab_info: dict):
+    """Bring the existing Chrome window and WhatsApp Web tab to the front without opening a new tab."""
+    win = tab_info.get("window")
+    tab = tab_info.get("tab")
+    try:
+        if win and hasattr(win, "SetFocus"):
+            win.SetFocus()
+    except Exception:
+        pass
+    try:
+        if tab:
+            if hasattr(tab, "GetSelectionItemPattern"):
+                tab.GetSelectionItemPattern().Select()
+            elif hasattr(tab, "GetInvokePattern"):
+                tab.GetInvokePattern().Invoke()
+    except Exception:
+        pass
+    try:
+        import pygetwindow
+        title = tab_info.get("title") or ""
+        wins = [w for w in pygetwindow.getAllWindows() if title and title in (w.title or "")]
+        if wins:
+            if wins[0].isMinimized:
+                wins[0].restore()
+            wins[0].activate()
+    except Exception:
+        pass
+
+
+def _find_chrome_exe() -> str | None:
+    from ui.penther_pc.services import WindowsControlService
+    return WindowsControlService.find_chrome_exe()
+
+
+def open_whatsapp_smart(profile_hint: str = "") -> tuple[str, str]:
+    """Open WhatsApp Desktop if installed; otherwise resolve/open WhatsApp Web in the right Chrome profile."""
+    if has_app():
+        os.startfile("whatsapp:")
+        return "opened", "WhatsApp Desktop app kholi didhi chhe."
+
+    from memory.db_manager import db
+    profiles = list_chrome_profiles()
+    tabs, win_count = find_whatsapp_tabs_via_uia(profiles)
+
+    if profile_hint:
+        prof = match_chrome_profile(profile_hint, profiles)
+        if not prof:
+            return "ask_profile", f"'{profile_hint}' profile malyu nahi. Kaya Chrome ma kholu?\n{format_chrome_profiles(profiles)}"
+        db.save_preference("whatsapp_chrome_profile", prof["folder"])
+        for t in tabs:
+            if t.get("profile_folder") == prof["folder"]:
+                activate_chrome_tab(t)
+                return "opened", f"{prof['name']} Chrome ma khullo WhatsApp Web tab aagal lavi didho chhe."
+        open_web(profile_folder=prof["folder"])
+        return "opened", f"{prof['name']} Chrome ma WhatsApp Web kholi didhu chhe."
+
+    saved_folder = (db.get_preference("whatsapp_chrome_profile") or "").strip()
+    if saved_folder:
+        for t in tabs:
+            if t.get("profile_folder") == saved_folder or (len(tabs) == 1 and win_count <= 1):
+                activate_chrome_tab(t)
+                return "opened", "Tamara pasand na Chrome ma khullo WhatsApp Web tab aagal lavi didho chhe."
+        open_web(profile_folder=saved_folder)
+        return "opened", "Tamara pasand na Chrome ma WhatsApp Web kholi didhu chhe."
+
+    # No saved preference yet: check open WhatsApp tabs & open Chrome windows
+    if len(tabs) == 1 and (win_count <= 1 or tabs[0].get("profile_folder")):
+        activate_chrome_tab(tabs[0])
+        if tabs[0].get("profile_folder"):
+            db.save_preference("whatsapp_chrome_profile", tabs[0]["profile_folder"])
+        return "opened", "Khullo WhatsApp Web tab aagal lavi didho chhe."
+
+    if len(tabs) >= 2 or win_count >= 2 or len(profiles) >= 2:
+        choices = format_chrome_profiles(profiles) if profiles else "Chrome profile list mali nathi."
+        return "ask_profile", f"Kaya Chrome ma kholu?\n{choices}"
+
+    # Single profile or no profile metadata -> open directly
+    folder = profiles[0]["folder"] if len(profiles) == 1 else ""
+    open_web(profile_folder=folder)
+    return "opened", "Chrome ma WhatsApp Web kholi didhu chhe."
+
+
+def open_web(profile_folder: str = ""):
+    """Reuse the WhatsApp Web tab in Chrome (respecting profile_folder if given); open a new one only if none found."""
+    from memory.db_manager import db
+    folder = (profile_folder or db.get_preference("whatsapp_chrome_profile") or "").strip()
+    tabs, win_count = find_whatsapp_tabs_via_uia()
+    if folder:
+        for t in tabs:
+            if t.get("profile_folder") == folder:
+                activate_chrome_tab(t)
+                return
+        cexe = _find_chrome_exe()
+        if cexe:
+            subprocess.Popen([cexe, f"--profile-directory={folder}", "https://web.whatsapp.com"], shell=False)
+            _wait_for_whatsapp(30)
+            time.sleep(6)
             return
+    elif len(tabs) == 1 and win_count <= 1:
+        activate_chrome_tab(tabs[0])
+        return
+
     webbrowser.open("https://web.whatsapp.com")
     _wait_for_whatsapp(30)
     time.sleep(6)  # let WhatsApp Web finish loading
@@ -196,15 +363,22 @@ def verify_chat_open(saved: str, phone: str = "") -> bool:
 
 def _prepare_web(saved, phone, text):
     import pyautogui
+    from memory.db_manager import db
+    folder = (db.get_preference("whatsapp_chrome_profile") or "").strip()
     if phone:
         digits = re.sub(r"\D", "", phone)
-        webbrowser.open(f"https://web.whatsapp.com/send?phone={digits}&text={urllib.parse.quote(text)}")
+        url = f"https://web.whatsapp.com/send?phone={digits}&text={urllib.parse.quote(text)}"
+        cexe = _find_chrome_exe() if folder else None
+        if cexe and folder:
+            subprocess.Popen([cexe, f"--profile-directory={folder}", url], shell=False)
+        else:
+            webbrowser.open(url)
         _wait_for_whatsapp(30)
         time.sleep(8)
         if not verify_chat_open(saved, phone=phone):
             raise RuntimeError(f"WhatsApp Web ma '{saved}' ni chat header verify na thai, etle mokalyu nathi.")
     else:
-        open_web()
+        open_web(profile_folder=folder)
         pyautogui.hotkey("ctrl", "alt", "/")  # WhatsApp Web chat search
         time.sleep(0.8)
         pyautogui.hotkey("ctrl", "a")

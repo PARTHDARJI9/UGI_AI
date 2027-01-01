@@ -115,6 +115,7 @@ class CoreChatPipeline:
         self.router = router or ModelRouter()
         self._pending_action: dict | None = None
         self._pending_whatsapp: dict | None = None
+        self._pending_chrome_choice: dict | None = None
 
     def set_model(self, model_name: str):
         name = (model_name or "").strip()
@@ -279,22 +280,34 @@ class CoreChatPipeline:
 
         # WhatsApp commands -> handled directly by ui/penther_pc/whatsapp.py
         from ui.penther_pc import whatsapp as wa
+        if any(k in clean for k in ("bija chrome ma kholo", "bija chrome ma khol", "change chrome", "switch chrome")):
+            db.save_preference("whatsapp_chrome_profile", "")
+            profs = wa.list_chrome_profiles()
+            if not profs:
+                return "Koi Chrome profile mali nathi.", "whatsapp_chat"
+            self._pending_chrome_choice = {"mode": "open"}
+            return f"Kaya Chrome ma kholu?\n{wa.format_chrome_profiles(profs)}", "whatsapp_chat"
+
         if re.fullmatch(
             r"(?:(?:please\s+)?open\s+whats\s?app|whats\s?app\s+(?:open|khol|kholo)(?:\s+(?:karo|kar|kari de))?|વોટ્સએપ\s*(?:ખોલો|ઓપન કરો)|વ્હોટ્સએપ\s*(?:ખોલો|ઓપન કરો))",
             clean,
         ):
             try:
-                if wa.has_app():
-                    os.startfile("whatsapp:")
-                else:
-                    wa.open_web()
-                return "WhatsApp kholi didhu chhe.", "whatsapp_chat"
+                status, msg = wa.open_whatsapp_smart()
+                if status == "ask_profile":
+                    self._pending_chrome_choice = {"mode": "open"}
+                return msg, "whatsapp_chat"
             except Exception as exc:
                 return f"WhatsApp na khulyu: {exc}", "whatsapp_chat"
 
         parsed = wa.parse(raw)
         if parsed is not None:
             name, msg = parsed
+            if not wa.has_app() and not (db.get_preference("whatsapp_chrome_profile") or "").strip():
+                profs = wa.list_chrome_profiles()
+                if len(profs) >= 2:
+                    self._pending_chrome_choice = {"mode": "message", "name": name, "message": msg}
+                    return f"Kaya Chrome ma kholu?\n{wa.format_chrome_profiles(profs)}", "whatsapp_chat"
             try:
                 saved_name = wa.prepare(name, msg)
                 self._pending_whatsapp = {"name": saved_name, "message": msg}
@@ -710,6 +723,24 @@ class CoreChatPipeline:
         yes_words = ("ha", "haa", "haan", "yes", "y", "ok", "okay", "હા", "mokal", "send")
         no_words = ("na", "no", "n", "cancel", "ના", "rehne do")
 
+        if self._pending_chrome_choice is not None:
+            choice = self._pending_chrome_choice
+            prof = wa.match_chrome_profile(raw)
+            if prof:
+                self._pending_chrome_choice = None
+                db.save_preference("whatsapp_chrome_profile", prof["folder"])
+                if choice["mode"] == "message":
+                    try:
+                        saved_name = wa.prepare(choice["name"], choice["message"])
+                        self._pending_whatsapp = {"name": saved_name, "message": choice["message"]}
+                        reply = f"{saved_name} ne message lakhyo chhe. Mokalu?"
+                    except RuntimeError as exc:
+                        reply = str(exc)
+                else:
+                    _, reply = wa.open_whatsapp_smart(profile_hint=prof["folder"])
+                db.add_message("assistant", reply)
+                return {"reply": reply, "action": "whatsapp_chat", "source": "core/whatsapp", "timings": {"understand_ms": 0.5, "action_ms": 1.0}}
+
         # Handle pending confirmations ('haa'/'yes'/'na') for WhatsApp or sensitive actions
         if self._pending_whatsapp is not None and low in yes_words + no_words:
             t_act0 = time.perf_counter()
@@ -773,8 +804,9 @@ class CoreChatPipeline:
                 "role": "system",
                 "content": (
                     f"Tu Panther chhe, {user_name} ni caring, warm, girlfriend jevi best friend. "
-                    "Hamesha saral Gujarati (athva user ni bhasha) ma, stri-vachak ('karu chhu', 'chhu', 'aavi', 'samjhi') ma, "
-                    "fakt 1 thi 3 tunka ane natural vakya ma javab aap. User no mood samji ne prem thi vat kar. "
+                    "Hamesha saral Gujarati lipi (ગુજરાતી લિપિ) ma — stri-vachak ('કરું છું', 'છું', 'આવી', 'સમજી') ma — "
+                    "fakt 1 thi 3 tunka ane natural vakya ma javab aap (English app naam jem ke Chrome, WhatsApp English ma rakh). "
+                    "User no mood samji ne prem thi vat kar. "
                     "Jo user puche ke tu AI chhe ke manas, to sachu kahe ke tu AI chhe. "
                     "Kadi pan jealousy, guilt-trip ke possessiveness na batav. "
                     "Koi action karya vagar 'thai gayu' evu khotu na kahe; jarur hoy to tools use kar."
