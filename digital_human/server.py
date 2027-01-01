@@ -4,7 +4,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import asyncio
@@ -422,9 +422,9 @@ async def launch_app(req: LaunchAppRequest):
     cmd = app_map.get(req.app.lower())
     if cmd:
         try:
-            from automation.pc_control import PCController
-            PCController.execute_system_command(cmd, bypass_sandbox=False)
-            return JSONResponse({"status": "success", "message": f"Launched {req.app}"})
+            from ui.penther_pc.services import WindowsControlService
+            msg = WindowsControlService.launch_pc_app(req.app)
+            return JSONResponse({"status": "success", "message": msg})
         except Exception as e:
             return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
     return JSONResponse({"status": "error", "message": "Unknown app"}, status_code=400)
@@ -432,7 +432,10 @@ async def launch_app(req: LaunchAppRequest):
 # ===============================
 # NEXUS MOBILE PWA BACKEND ROUTES
 # ===============================
-AUTH_PIN = "0000"
+import secrets as _secrets
+_env_dh_pin = os.getenv("UGI_MOBILE_PIN", "").strip()
+AUTH_PIN = _env_dh_pin if (_env_dh_pin and _env_dh_pin != "0000") else str(_secrets.randbelow(90000000) + 10000000)
+_DH_TOKENS: set[str] = set()
 
 class AuthRequest(BaseModel):
     pin: str
@@ -450,9 +453,11 @@ class FaceRegisterRequest(BaseModel):
 
 @app.post("/api/pair")
 async def pair_device(req: AuthRequest):
-    if req.pin != AUTH_PIN:
+    if not req.pin or req.pin == "0000" or not _secrets.compare_digest(req.pin, AUTH_PIN):
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    return {"status": "ok", "token": "nexus_token_123"}
+    tok = _secrets.token_urlsafe(32)
+    _DH_TOKENS.add(tok)
+    return {"status": "ok", "token": tok}
 
 @app.get("/api/chrome_profiles")
 async def get_chrome_profiles():
@@ -482,23 +487,15 @@ async def get_chrome_profiles():
     return res
 
 @app.post("/api/command")
-async def execute_command(req: CommandRequest):
-    from automation.pc_control import PCController
+async def execute_command(req: CommandRequest, request: Request):
+    tok = request.headers.get("X-Auth-Token") or request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if tok not in _DH_TOKENS:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    from ui.penther_pc.services import WindowsControlService
     result = "Unknown command"
     try:
         if req.command == "app":
-            if req.action == "chrome":
-                if req.extra:
-                    PCController.execute_system_command(f'start chrome --profile-directory="{req.extra}"', bypass_sandbox=False)
-                else:
-                    PCController.execute_system_command("start chrome", bypass_sandbox=False)
-                result = f"Opened Chrome ({req.extra})" if req.extra else "Opened Chrome"
-            elif req.action == "code":
-                PCController.execute_system_command("code", bypass_sandbox=False)
-                result = "Opened VS Code"
-            else:
-                PCController.execute_system_command(req.action, bypass_sandbox=False)
-                result = f"Opened {req.action}"
+            result = WindowsControlService.launch_pc_app(req.action)
         elif req.command == "system":
             # Very basic simulations
             if req.action == "minimize_all":
@@ -544,11 +541,19 @@ async def get_history():
     return {"history": history}
 
 @app.post("/api/terminal")
-async def execute_terminal(req: TerminalRequest):
-    from automation.pc_control import PCController
+async def execute_terminal(req: TerminalRequest, request: Request):
+    tok = request.headers.get("X-Auth-Token") or request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    if tok not in _DH_TOKENS:
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    import shlex, subprocess
+    from core.pipeline.chat_pipeline import CoreChatPipeline
     try:
-        output = PCController.execute_system_command(req.cmd, bypass_sandbox=False)
-        return {"status": "success", "output": output}
+        argv = shlex.split(req.cmd, posix=False)
+        validated = CoreChatPipeline._validate_safe_command(argv)
+        if not validated:
+            return JSONResponse(status_code=403, content={"status": "error", "output": "Command not in safe allowlist."})
+        res = subprocess.run(validated, shell=False, capture_output=True, text=True, timeout=15)
+        return {"status": "success", "output": (res.stdout or res.stderr or "").strip()}
     except Exception as e:
         return {"status": "error", "output": str(e)}
 
@@ -644,7 +649,7 @@ def start_server(port=8085):
         print("="*50 + "\n")
     except: pass
     
-    uvicorn.run("server:app", host="0.0.0.0", port=8085, reload=True)
+    uvicorn.run("server:app", host="127.0.0.1", port=8085, reload=True)
 
 if __name__ == "__main__":
     start_server()

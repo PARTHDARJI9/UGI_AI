@@ -319,8 +319,8 @@ class UGILauncher:
         import threading
         from core.shutdown_manager import shutdown_manager
         
-        logger.info("Starting Digital Human Server on port 8085...")
-        config = uvicorn.Config(app=dh_app, host="0.0.0.0", port=8085, log_level="error", log_config=None)
+        logger.info("Starting Digital Human Server on 127.0.0.1:8085...")
+        config = uvicorn.Config(app=dh_app, host="127.0.0.1", port=8085, log_level="error", log_config=None)
         dh_server = uvicorn.Server(config)
         shutdown_manager.register_api_server(dh_server)
         
@@ -367,13 +367,15 @@ class UGILauncher:
         import uvicorn
         from core.shutdown_manager import shutdown_manager
         
-        logger.info("Starting Admin Dashboard on port 5000...")
+        logger.info("Starting Admin Dashboard on 127.0.0.1:5000...")
         app = FastAPI(title="UGI Admin Panel")
+        from admin_panel.server import admin_auth_middleware
+        app.middleware("http")(admin_auth_middleware)
         
         from fastapi.middleware.cors import CORSMiddleware
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=["*"],
+            allow_origins=["http://127.0.0.1:5000", "http://localhost:5000"],
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
@@ -386,7 +388,7 @@ class UGILauncher:
         if os.path.exists(assets_dir):
             app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
             
-        config = uvicorn.Config(app=app, host="0.0.0.0", port=5000, log_level="error", log_config=None)
+        config = uvicorn.Config(app=app, host="127.0.0.1", port=5000, log_level="error", log_config=None)
         admin_server = uvicorn.Server(config)
         shutdown_manager.register_api_server(admin_server)
         

@@ -80,7 +80,7 @@ function listPanel(key,title,ph,withTime){
   const draw=()=>{const items=store(key);ul.replaceChildren(...items.map((it,i)=>{
     const c=el("input",{type:"checkbox",checked:it.done,ariaLabel:"Done",onchange:()=>{items[i].done=c.checked;store(key,items);syncBackend(items);draw()}});
     return el("li",{className:it.done?"done":""},c,el("span",{textContent:it.text+(it.when?"  ·  "+new Date(it.when).toLocaleString("en-IN"):"")}),
-      btn("Delete",()=>{items.splice(i,1);store(key,items);syncBackend(items);draw()},"link"))}));
+      btn("Delete",()=>{const rem=items.splice(i,1)[0];store(key,items);syncBackend(items);if(key==="memory"&&window.penther.backend&&rem)call("memory.delete",{text:rem.text});draw()},"link"))}));
     if(!items.length)ul.append(el("li",{className:"date",textContent:"Haju kai nathi. Upar thi umero."}))};
   const form=el("form",{className:"row",onsubmit:e=>{e.preventDefault();if(!text.value.trim())return;
     const val=text.value.trim();const items=store(key);items.push({text:val,when:when?when.value:"",done:false});store(key,items);syncBackend(items,val);text.value="";draw()}},

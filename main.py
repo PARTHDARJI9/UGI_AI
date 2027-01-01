@@ -41,6 +41,8 @@ def start_dashboard():
 
     # Create FastAPI app
     app = FastAPI(title="UGI Admin Panel")
+    from admin_panel.server import admin_auth_middleware
+    app.middleware("http")(admin_auth_middleware)
     app.include_router(admin_router)
     
     from fastapi.staticfiles import StaticFiles
@@ -51,8 +53,8 @@ def start_dashboard():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
     # We create a generic ASGI app for socketio if needed, but admin_router already defines websocket routes native to FastAPI.
-    logger.info("Starting Admin Dashboard on port 5000...")
-    uvicorn.run(app, host='0.0.0.0', port=5000, log_level="error", log_config=None)
+    logger.info("Starting Admin Dashboard on 127.0.0.1:5000...")
+    uvicorn.run(app, host='127.0.0.1', port=5000, log_level="error", log_config=None)
 
 def start_voice_system():
     from core.voice.voice_coordinator import voice_coordinator

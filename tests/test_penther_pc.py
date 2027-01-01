@@ -917,3 +917,108 @@ def test_phase4_ollama_config_context_and_persona():
         assert "Interview tomorrow" in sys_prompt
         assert len(sent_msgs) == 11  # 1 system + 10 history
         assert "Panther" in r["reply"]
+
+
+def test_phase5_power_features_reminders_wakeword_mic_and_memory(tmp_path: Path):
+    from datetime import datetime, timedelta
+    from config.settings import settings
+    from core.services.daily_assistant import check_due_reminders, morning_brief, parse_reminder_time
+    from core.wakeword.wakeword_engine import WakeWordEngine
+    from memory.db_manager import db
+    from ui.penther_pc.services import SpecialistAgentsService, VoiceService
+    from ui.penther_pc.web_bridge import PentherBridge
+
+    # 1. Wake word "panther"
+    assert "panther" in settings.WAKE_WORDS
+    ww = WakeWordEngine()
+    assert "panther" in ww.wake_patterns
+
+    # 2. Timed reminders persist in SQLite & trigger when due
+    task_txt, run_str = parse_reminder_time("call mom in 5 minutes", now=datetime(2027, 1, 1, 10, 0, 0))
+    assert task_txt == "call mom"
+    assert run_str == "2027-01-01 10:05:00"
+
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        pipe = CoreChatPipeline()
+        r_rem = pipe.process("remind me to drink water in 2 minutes")
+        assert r_rem["action"] == "reminder_add"
+        pending = db.get_pending_reminders()
+        assert any("drink water" in p["task"] for p in pending)
+
+        due = check_due_reminders(now=datetime.now() + timedelta(minutes=5))
+        assert any("drink water" in d["task"] for d in due)
+
+        # 3. Morning brief includes weather, tasks, reminders
+        with patch("core.services.daily_assistant.get_weather", return_value="Ahmedabad 24C"), \
+             patch("core.services.daily_assistant.get_news", return_value=["News 1"]), \
+             patch("memory.db_manager.db.get_pending_reminders", return_value=[{"id": 99, "task": "team standup", "run_date": "2027-01-01 09:30:00"}]):
+            brief = morning_brief()
+            assert "Ahmedabad 24C" in brief
+            assert "team standup" in brief
+
+        # 4. Bridge mic.toggle & memory.list / memory.delete
+        store = PersistenceService()
+        sec = SecurityVaultService(store)
+        vs = VoiceService(store)
+        bridge = PentherBridge(store, pipe, vs, sec, SpecialistAgentsService(pipe, sec))
+
+        m_res = bridge._dispatch("mic.toggle", {"muted": True})
+        assert m_res["mic_muted"] is True
+        assert bridge._mic_muted is True
+
+        db.save_fact("Temporary secret fact 123")
+        listed = bridge._dispatch("memory.list", {})
+        assert "Temporary secret fact 123" in listed["facts"]
+        del_res = bridge._dispatch("memory.delete", {"text": "Temporary secret fact 123"})
+        assert del_res["deleted"] is True
+        assert "Temporary secret fact 123" not in db.get_all_facts()
+
+
+def test_phase6_security_localhost_login_no_0000_and_no_raw_shell():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import admin_panel.server as ap_srv
+    from core.communication.telegram_controller import TelegramRemoteController
+
+    # 1. Admin panel requires login and rejects 0000
+    app = FastAPI()
+    app.middleware("http")(ap_srv.admin_auth_middleware)
+    app.include_router(ap_srv.admin_router)
+    client = TestClient(app)
+
+    assert client.get("/admin/security/vault/status").status_code == 401
+    assert client.post("/admin/login", json={"pin": "0000"}).status_code == 401
+    ok_login = client.post("/admin/login", json={"pin": ap_srv._ADMIN_PIN})
+    assert ok_login.status_code == 200
+    tok = ok_login.json()["token"]
+    assert client.get("/admin/security/vault/status", headers={"X-Admin-Token": tok}).status_code == 200
+
+    # 2. Telegram never defaults PIN to 0000 and rejects raw shell /run
+    with patch.dict("os.environ", {"UGI_MOBILE_PIN": "0000"}):
+        tg = TelegramRemoteController()
+        assert tg.auth_pin == ""
+        sent = []
+        tg._send_message = lambda cid, txt: sent.append(txt)
+        tg._handle_command("123", "/run python -c 'print(1)'")
+        assert any("allow nathi" in s for s in sent)
+
+    # 3. digital_human server rejects 0000, requires auth, and blocks unsafe /api/terminal
+    import digital_human.server as dh_srv
+    assert dh_srv.AUTH_PIN != "0000"
+    dh_client = TestClient(dh_srv.app)
+    assert dh_client.post("/api/pair", json={"pin": "0000"}).status_code == 401
+    assert dh_client.post("/api/terminal", json={"cmd": "whoami"}).status_code == 401
+    pair_ok = dh_client.post("/api/pair", json={"pin": dh_srv.AUTH_PIN})
+    assert pair_ok.status_code == 200
+    dh_tok = pair_ok.json()["token"]
+    assert dh_client.post("/api/terminal", json={"cmd": "python -c print(1)"}, headers={"X-Auth-Token": dh_tok}).status_code == 403
+
+    # 4. main.py & launch_ugi.py bind admin/digital_human to 127.0.0.1
+    repo_root = Path(__file__).resolve().parents[1]
+    main_txt = (repo_root / "main.py").read_text(encoding="utf-8")
+    assert "host='127.0.0.1', port=5000" in main_txt
+    launch_txt = (repo_root / "launch_ugi.py").read_text(encoding="utf-8")
+    assert 'host="127.0.0.1", port=8085' in launch_txt
+    assert 'host="127.0.0.1", port=5000' in launch_txt

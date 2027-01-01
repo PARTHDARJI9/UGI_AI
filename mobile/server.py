@@ -613,9 +613,15 @@ class TerminalRequest(BaseModel):
 @app.post("/api/terminal")
 @limiter.limit("10/minute")
 async def execute_terminal(request: Request, req: TerminalRequest, token: str = Depends(verify_jwt)):
+    import shlex, subprocess
+    from core.pipeline.chat_pipeline import CoreChatPipeline
     try:
-        output = PCController.execute_system_command(req.cmd, bypass_sandbox=False)
-        return {"status": "success", "output": output}
+        argv = shlex.split(req.cmd, posix=False)
+        validated = CoreChatPipeline._validate_safe_command(argv)
+        if not validated:
+            return JSONResponse(status_code=403, content={"status": "error", "output": "Command not in safe allowlist."})
+        res = subprocess.run(validated, shell=False, capture_output=True, text=True, timeout=15)
+        return {"status": "success", "output": (res.stdout or res.stderr or "").strip()}
     except Exception as e:
         return {"status": "error", "output": str(e)}
 

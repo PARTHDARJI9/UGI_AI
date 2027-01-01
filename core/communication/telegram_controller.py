@@ -14,7 +14,8 @@ class TelegramRemoteController:
     def __init__(self):
         self.token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         self.chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-        self.auth_pin = os.getenv("UGI_MOBILE_PIN", "0000")
+        _env_pin = os.getenv("UGI_MOBILE_PIN", "").strip()
+        self.auth_pin = _env_pin if (_env_pin and _env_pin != "0000") else ""
         self.running = False
         self.thread = None
         self.last_update_id = 0
@@ -124,10 +125,20 @@ class TelegramRemoteController:
             self._send_message(chat_id, "🔒 *Workstation has been locked.*")
 
         elif text.startswith("/run "):
+            import shlex, subprocess
+            from core.pipeline.chat_pipeline import CoreChatPipeline
             command = text[5:].strip()
-            self._send_message(chat_id, f"⚡ Executing: `{command}`...")
-            from automation.pc_control import PCController
-            output = PCController.execute_system_command(command, bypass_sandbox=True)
+            try:
+                argv = shlex.split(command, posix=False)
+            except ValueError as exc:
+                self._send_message(chat_id, f"❌ Command parse error: {exc}")
+                return
+            validated = CoreChatPipeline._validate_safe_command(argv)
+            if not validated:
+                self._send_message(chat_id, "❌ Suraksha mate aa command allow nathi.")
+                return
+            res = subprocess.run(validated, shell=False, capture_output=True, text=True, timeout=15)
+            output = (res.stdout or res.stderr or "").strip()
             self._send_message(chat_id, f"```\n{output[:3500]}\n```")
 
         elif text.startswith("/ask "):

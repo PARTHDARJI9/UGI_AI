@@ -20,11 +20,11 @@ if ROOT_DIR not in sys.path:
 
 import psutil
 from PySide6.QtCore import QEvent, QFile, QIODevice, QTimer, QUrl
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
 
 from core.pipeline.chat_pipeline import CoreChatPipeline
 from logs.logger import logger
@@ -138,6 +138,42 @@ class PentherPcWindow(QMainWindow):
         self._ptt_timer.timeout.connect(self._poll_backtick_ptt)
         if sys.platform == "win32":
             self._ptt_timer.start()
+
+        # Persistent SQLite reminder scheduler (checks every 15s)
+        self._reminder_timer = QTimer(self)
+        self._reminder_timer.setInterval(15000)
+        self._reminder_timer.timeout.connect(self._check_due_reminders)
+        self._reminder_timer.start()
+
+        # System Tray icon (keeps PENTHER running in tray + Mic Off + Windows Autostart)
+        self._really_quit = False
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = QSystemTrayIcon(self.windowIcon(), self)
+            menu = QMenu(self)
+            act_open = QAction("Open PENTHER", self)
+            act_open.triggered.connect(self._bring_to_front)
+            self._act_mic = QAction("Mic On", self, checkable=True)
+            self._act_mic.setChecked(True)
+            self._act_mic.toggled.connect(self._toggle_mic_from_tray)
+            self._act_auto = QAction("Start with Windows", self, checkable=True)
+            try:
+                from core.services.daily_assistant import is_windows_autostart_enabled
+                self._act_auto.setChecked(is_windows_autostart_enabled())
+            except Exception:
+                pass
+            self._act_auto.toggled.connect(self._toggle_autostart_from_tray)
+            act_quit = QAction("Quit PENTHER", self)
+            act_quit.triggered.connect(self._quit_from_tray)
+            menu.addAction(act_open)
+            menu.addAction(self._act_mic)
+            menu.addAction(self._act_auto)
+            menu.addSeparator()
+            menu.addAction(act_quit)
+            self.tray.setContextMenu(menu)
+            self.tray.setToolTip("PENTHER AI Companion")
+            self.tray.activated.connect(lambda r: self._bring_to_front() if r == QSystemTrayIcon.ActivationReason.DoubleClick else None)
+            self.tray.show()
 
     def _on_loaded(self, ok: bool):
         if not ok:
@@ -282,6 +318,8 @@ class PentherPcWindow(QMainWindow):
 
     def _poll_backtick_ptt(self):
         """Global ` (backtick) hold-to-talk: press & hold brings PENTHER up and records; release executes immediately."""
+        if getattr(self.bridge, "_mic_muted", False):
+            return
         try:
             import ctypes
             pressed = bool(ctypes.windll.user32.GetAsyncKeyState(0xC0) & 0x8000)
@@ -409,10 +447,48 @@ class PentherPcWindow(QMainWindow):
         except Exception:
             pass
 
+    def _check_due_reminders(self):
+        try:
+            from core.services.daily_assistant import check_due_reminders
+            for rem in check_due_reminders():
+                msg = f"Reminder: {rem['task']}"
+                self._js_voice_turn("Reminder", msg)
+                if self.tray:
+                    self.tray.showMessage("PENTHER Reminder", rem["task"], QSystemTrayIcon.MessageIcon.Information, 6000)
+                if self.voice and getattr(self.voice, "tts_enabled", False):
+                    self.voice.speak(msg)
+        except Exception:
+            pass
+
+    def _toggle_mic_from_tray(self, checked: bool):
+        self.bridge._mic_muted = not checked
+        if not checked:
+            self.bridge.voice_loop.stop()
+            self._js_voice_state("idle")
+        if hasattr(self, "_act_mic"):
+            self._act_mic.setText("Mic On" if checked else "Mic Off (Muted)")
+
+    def _toggle_autostart_from_tray(self, checked: bool):
+        try:
+            from core.services.daily_assistant import set_windows_autostart
+            set_windows_autostart(checked)
+        except Exception:
+            pass
+
+    def _quit_from_tray(self):
+        self._really_quit = True
+        self.close()
+
     def closeEvent(self, event):
+        if not getattr(self, "_really_quit", False) and getattr(self, "tray", None) and self.tray.isVisible():
+            event.ignore()
+            self.hide()
+            self.tray.showMessage("PENTHER", "Background ma chalu chhe (` dabavine boljo).", QSystemTrayIcon.MessageIcon.Information, 2500)
+            return
         try:
             self.bridge.voice_loop.stop()
-            self.gesture_engine.stop()
+            if self.gesture_engine:
+                self.gesture_engine.stop()
         except Exception:
             pass
         self.store.save()

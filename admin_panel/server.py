@@ -1,15 +1,49 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Request
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 import psutil
 import asyncio
 import json
 import os
 import platform
+import secrets
 from logs.logger import setup_logger
 from core.tool_manager.permission_system import permission_system
 
 admin_router = APIRouter()
 access_logger = setup_logger("admin_access")
+
+_ADMIN_PIN = (os.getenv("UGI_ADMIN_PIN", "").strip()) or str(secrets.randbelow(90000000) + 10000000)
+if _ADMIN_PIN == "0000":
+    _ADMIN_PIN = str(secrets.randbelow(90000000) + 10000000)
+_ADMIN_TOKENS: set[str] = set()
+
+
+async def admin_auth_middleware(request: Request, call_next):
+    """Require valid login token for admin API endpoints (exempts /admin/login and static UI)."""
+    path = request.url.path or "/"
+    if path in ("/", "/admin/login") or path.startswith("/assets"):
+        return await call_next(request)
+    token = request.headers.get("X-Admin-Token") or request.cookies.get("admin_token") or ""
+    if not token:
+        auth_h = request.headers.get("Authorization", "")
+        if auth_h.startswith("Bearer "):
+            token = auth_h[7:].strip()
+    if token not in _ADMIN_TOKENS:
+        return JSONResponse(status_code=401, content={"detail": "Admin login required"})
+    return await call_next(request)
+
+
+@admin_router.post("/admin/login")
+async def admin_login(request: Request):
+    data = await request.json()
+    pin = str(data.get("pin") or "").strip()
+    if not pin or pin == "0000" or not secrets.compare_digest(pin, _ADMIN_PIN):
+        return JSONResponse(status_code=401, content={"detail": "Invalid admin PIN"})
+    tok = secrets.token_urlsafe(32)
+    _ADMIN_TOKENS.add(tok)
+    resp = JSONResponse({"status": "ok", "token": tok})
+    resp.set_cookie("admin_token", tok, httponly=True, samesite="lax")
+    return resp
 
 pipeline_manager = None
 
@@ -662,7 +696,9 @@ async def get_mobile_details():
             s.close()
             
         active_port = mobile.server.ACTIVE_PORT
-        pin = os.getenv("UGI_MOBILE_PIN", "0000")
+        pin = os.getenv("UGI_MOBILE_PIN", "").strip()
+        if pin == "0000":
+            pin = ""
         
         if not active_port:
             return {"status": "error", "message": "Mobile Server is not running or port is unknown."}

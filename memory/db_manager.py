@@ -493,6 +493,30 @@ class MemoryDB:
         except Exception as e:
             logger.error(f"Error deleting note: {e}")
 
+    def delete_fact(self, fact_text: str) -> bool:
+        """Delete a matching fact from cache and encrypted long_term_facts table."""
+        self._ensure_initialized()
+        target = (fact_text or "").strip()
+        if not target:
+            return False
+        removed = False
+        with self._lock:
+            before = len(self._facts_cache)
+            self._facts_cache = [f for f in self._facts_cache if f.strip() != target]
+            removed = len(self._facts_cache) < before
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT id, fact_text FROM long_term_facts")
+                for row_id, enc in cursor.fetchall():
+                    if self._decrypt(enc).strip() == target:
+                        cursor.execute("DELETE FROM long_term_facts WHERE id=?", (row_id,))
+                        removed = True
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error deleting fact: {e}")
+        return removed
+
     # ==========================================
     # Reminders System
     # ==========================================

@@ -66,9 +66,16 @@ def morning_brief() -> str:
     ]
     parts = [f"Suprabhat {name}! Aaje {now} chhe.", weather]
     if pending:
-        parts.append(f"Tamara {len(pending)} pending reminders chhe: " + ", ".join(pending[:3]) + ".")
+        parts.append(f"Tamara {len(pending)} pending tasks chhe: " + ", ".join(pending[:3]) + ".")
     else:
-        parts.append("Haju koi pending reminder nathi.")
+        parts.append("Haju koi pending task nathi.")
+    try:
+        rems = db.get_pending_reminders() or []
+        if rems:
+            rem_txt = ", ".join(f"{r['task']} ({r['run_date'][11:16]})" for r in rems[:3])
+            parts.append(f"Pending reminders: {rem_txt}.")
+    except Exception:
+        pass
     if news:
         parts.append("Top news: " + " | ".join(news))
     return "\n".join(parts)
@@ -218,4 +225,174 @@ def search_pc_files(query: str, max_results: int = 5) -> list[str]:
                         found.append(full)
                         if len(found) >= max_results:
                             return found
+
+
+def parse_reminder_time(text: str, now: datetime | None = None) -> tuple[str, str]:
+    """Parse natural time ('at 5 pm', '9 vage', 'in 10 minutes') into (clean_task, YYYY-MM-DD HH:MM:SS)."""
+    import re
+    from datetime import timedelta
+
+    cur = now or datetime.now()
+    raw = (text or "").strip()
+    target_dt = cur + timedelta(hours=1)
+    clean_task = raw
+
+    m_rel = re.search(r"\b(?:in\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes|minit|મિનિટ)(?:\s+(?:pachi|ma|પછી))?\b", raw, re.I)
+    if m_rel:
+        mins = int(m_rel.group(1))
+        target_dt = cur + timedelta(minutes=mins)
+        clean_task = (raw[:m_rel.start()] + " " + raw[m_rel.end():]).strip(" ,.-")
+        return (clean_task or raw), target_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    m_abs = re.search(r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|vage|વાગે|વાગ્યે)?\b", raw, re.I)
+    if m_abs and (m_abs.group(2) is not None or m_abs.group(3) is not None or "at " in m_abs.group(0).lower()):
+        hr = int(m_abs.group(1))
+        mn = int(m_abs.group(2) or 0)
+        suf = (m_abs.group(3) or "").lower()
+        if suf == "pm" and hr < 12:
+            hr += 12
+        elif suf == "am" and hr == 12:
+            hr = 0
+        elif suf in ("vage", "વાગે", "વાગ્યે") and 1 <= hr <= 7:
+            hr += 12
+        hr = max(0, min(23, hr))
+        mn = max(0, min(59, mn))
+        cand = cur.replace(hour=hr, minute=mn, second=0, microsecond=0)
+        if cand <= cur:
+            cand += timedelta(days=1)
+        target_dt = cand
+        clean_task = (raw[:m_abs.start()] + " " + raw[m_abs.end():]).strip(" ,.-")
+
+    return (clean_task or raw), target_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def check_due_reminders(now: datetime | None = None) -> list[dict]:
+    """Return and mark completed any pending reminders whose run_date <= now."""
+    cur_str = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+    due: list[dict] = []
+    for rem in db.get_pending_reminders() or []:
+        if (rem.get("run_date") or "") <= cur_str:
+            db.mark_reminder_completed(rem["id"])
+            due.append(rem)
+    return due
+
+
+def is_windows_autostart_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+            winreg.QueryValueEx(k, "PENTHER_PC")
+            return True
+    except OSError:
+        return False
+
+
+def set_windows_autostart(enable: bool) -> tuple[bool, str]:
+    """Enable or disable PENTHER starting automatically with Windows."""
+    if os.name != "nt":
+        return False, "Windows autostart fakt Windows par j chale."
+    import sys
+    try:
+        import winreg
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as k:
+            if enable:
+                app_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "ui", "penther_pc_app.py"))
+                cmd = f'"{sys.executable}" "{app_path}"'
+                winreg.SetValueEx(k, "PENTHER_PC", 0, winreg.REG_SZ, cmd)
+                return True, "Windows sathe PENTHER autostart chalu kari didhu chhu."
+            try:
+                winreg.DeleteValue(k, "PENTHER_PC")
+            except FileNotFoundError:
+                pass
+            return True, "Windows autostart bandh kari didhu chhu."
+    except Exception as exc:
+        return False, f"Autostart update na thayu: {exc}"
     return found
+
+
+def parse_reminder_time(text: str, now: datetime | None = None) -> tuple[str, str]:
+    """Parse natural time ('at 5 pm', '9 vage', 'in 10 minutes') into (clean_task, YYYY-MM-DD HH:MM:SS)."""
+    import re
+    from datetime import timedelta
+
+    cur = now or datetime.now()
+    raw = (text or "").strip()
+    target_dt = cur + timedelta(hours=1)
+    clean_task = raw
+
+    m_rel = re.search(r"\b(?:in\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes|minit|મિનિટ)(?:\s+(?:pachi|ma|પછી))?\b", raw, re.I)
+    if m_rel:
+        mins = int(m_rel.group(1))
+        target_dt = cur + timedelta(minutes=mins)
+        clean_task = (raw[:m_rel.start()] + " " + raw[m_rel.end():]).strip(" ,.-")
+        return (clean_task or raw), target_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    m_abs = re.search(r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|vage|વાગે|વાગ્યે)?\b", raw, re.I)
+    if m_abs and (m_abs.group(2) is not None or m_abs.group(3) is not None or "at " in m_abs.group(0).lower()):
+        hr = int(m_abs.group(1))
+        mn = int(m_abs.group(2) or 0)
+        suf = (m_abs.group(3) or "").lower()
+        if suf == "pm" and hr < 12:
+            hr += 12
+        elif suf == "am" and hr == 12:
+            hr = 0
+        elif suf in ("vage", "વાગે", "વાગ્યે") and 1 <= hr <= 7:
+            hr += 12
+        hr = max(0, min(23, hr))
+        mn = max(0, min(59, mn))
+        cand = cur.replace(hour=hr, minute=mn, second=0, microsecond=0)
+        if cand <= cur:
+            cand += timedelta(days=1)
+        target_dt = cand
+        clean_task = (raw[:m_abs.start()] + " " + raw[m_abs.end():]).strip(" ,.-")
+
+    return (clean_task or raw), target_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def check_due_reminders(now: datetime | None = None) -> list[dict]:
+    """Return and mark completed any pending reminders whose run_date <= now."""
+    cur_str = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+    due: list[dict] = []
+    for rem in db.get_pending_reminders() or []:
+        if (rem.get("run_date") or "") <= cur_str:
+            db.mark_reminder_completed(rem["id"])
+            due.append(rem)
+    return due
+
+
+def is_windows_autostart_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+            winreg.QueryValueEx(k, "PENTHER_PC")
+            return True
+    except OSError:
+        return False
+
+
+def set_windows_autostart(enable: bool) -> tuple[bool, str]:
+    """Enable or disable PENTHER starting automatically with Windows."""
+    if os.name != "nt":
+        return False, "Windows autostart fakt Windows par j chale."
+    import sys
+    try:
+        import winreg
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as k:
+            if enable:
+                app_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "ui", "penther_pc_app.py"))
+                cmd = f'"{sys.executable}" "{app_path}"'
+                winreg.SetValueEx(k, "PENTHER_PC", 0, winreg.REG_SZ, cmd)
+                return True, "Windows sathe PENTHER autostart chalu kari didhu chhu."
+            try:
+                winreg.DeleteValue(k, "PENTHER_PC")
+            except FileNotFoundError:
+                pass
+            return True, "Windows autostart bandh kari didhu chhu."
+    except Exception as exc:
+        return False, f"Autostart update na thayu: {exc}"

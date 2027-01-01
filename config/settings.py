@@ -81,7 +81,7 @@ class Settings:
     
     # P4 Wake Word & Voice Activation Settings
     WAKE_WORD_ENABLED = os.getenv("WAKE_WORD_ENABLED", "True").lower() in ("true", "1", "yes")
-    WAKE_WORDS = [w.strip().lower() for w in os.getenv("WAKE_WORDS", "ugi,hey ugi,jarvis").split(",")]
+    WAKE_WORDS = [w.strip().lower() for w in os.getenv("WAKE_WORDS", "panther,hey panther,ugi,hey ugi,jarvis").split(",")]
     COMMAND_TIMEOUT = int(os.getenv("COMMAND_TIMEOUT", "5"))
     WAKE_WORD_RESPONSE = os.getenv("WAKE_WORD_RESPONSE", "Yes?")
     WAKE_WORD_ENGINE = os.getenv("WAKE_WORD_ENGINE", "sapi").lower()

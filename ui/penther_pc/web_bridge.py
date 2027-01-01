@@ -57,6 +57,7 @@ class PentherBridge(QObject):
         self._gesture = gesture
         self._file_intel = None
         self._hybrid_active = False
+        self._mic_muted = False
         self.voice_loop = CoreVoiceLoop(
             pipeline=self.core_pipeline,
             on_state=self.voice_state_signal.emit,
@@ -129,12 +130,43 @@ class PentherBridge(QObject):
 
         if action == "voice.toggle":
             on = bool(payload.get("on", not self.voice_loop.running))
+            self._mic_muted = not on
             self.voice.tts_enabled = on
             if on:
                 self.voice_loop.start()
             else:
                 self.voice_loop.stop()
-            return {"voice_on": on, "timings": self.voice_loop.last_timings}
+            return {"voice_on": on, "mic_muted": self._mic_muted, "timings": self.voice_loop.last_timings}
+
+        if action == "mic.toggle":
+            muted = payload.get("muted")
+            self._mic_muted = (not self._mic_muted) if muted is None else bool(muted)
+            if self._mic_muted:
+                self.voice_loop.stop()
+                self.voice_state_signal.emit("idle")
+            return {"mic_muted": self._mic_muted}
+
+        if action == "autostart.status":
+            from core.services.daily_assistant import is_windows_autostart_enabled
+            return {"enabled": is_windows_autostart_enabled()}
+
+        if action == "autostart.toggle":
+            from core.services.daily_assistant import is_windows_autostart_enabled, set_windows_autostart
+            want = payload.get("enabled")
+            if want is None:
+                want = not is_windows_autostart_enabled()
+            ok, msg = set_windows_autostart(bool(want))
+            return {"ok": ok, "enabled": is_windows_autostart_enabled(), "message": msg}
+
+        if action == "memory.list":
+            from memory.db_manager import db
+            return {"facts": db.get_all_facts() or [], "notes": db.get_notes() or []}
+
+        if action == "memory.delete":
+            from memory.db_manager import db
+            text = (payload.get("text") or "").strip()
+            deleted = db.delete_fact(text) if text else False
+            return {"deleted": deleted, "text": text}
 
         if action == "vision.analyse":
             img_b64 = (payload.get("image") or "").strip()

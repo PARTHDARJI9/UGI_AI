@@ -349,21 +349,24 @@ class CoreChatPipeline:
             res = tool_manager.execute_tool("screenshot")
             return self._tool_reply(res, f"Screenshot lai lidho chhu. ({res.get('message', '')})"), "screenshot"
 
-        # Reminders / Tasks
+        # Reminders / Tasks (persists in SQLite reminders table across restarts)
         m_rem = re.match(
             r"^(?:remind\s+me\s+(?:to\s+)?|add\s+reminder\s+|reminder\s*[:\-]?\s*|yaad\s+apav(?:je)?\s+)(.+)$",
             raw.strip(),
             re.IGNORECASE,
         )
         if m_rem:
+            from core.services.daily_assistant import parse_reminder_time
             item = m_rem.group(1).strip()
+            clean_task, run_date = parse_reminder_time(item)
+            db.save_reminder(clean_task, run_date)
             store = PersistenceService()
             tasks = store.state.get("tasks", [])
-            tasks.append({"text": item, "done": False})
+            tasks.append({"text": clean_task, "when": run_date, "done": False})
             store.state["tasks"] = tasks
             store.save()
-            db.save_fact(f"Reminder: {item}")
-            return f"Reminder save kari didhu chhu: '{item}'.", "reminder_add"
+            db.save_fact(f"Reminder: {clean_task} ({run_date})")
+            return f"Reminder save kari didhu chhu: '{clean_task}' ({run_date[11:16]}).", "reminder_add"
 
         # Brightness control (honest if PC/monitor does not support it)
         m_bright_num = re.search(r"(?:set\s+)?(?:brightness|બ્રાઇટનેસ)\s+(?:to\s+)?(\d{1,3})\s*(?:%|kar|karo|કરો)?", clean)
