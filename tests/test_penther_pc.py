@@ -792,3 +792,78 @@ def test_pre_phase3_fixes_whatsapp_header_close_gujarati_and_fake_claims(tmp_pat
     ):
         r_chat = pipe.process("તું કેમ છે?")
         assert "મજામાં છું" in r_chat["reply"]
+
+
+def test_phase3_samajdari_and_prefixed_whatsapp_fixes():
+    from types import SimpleNamespace
+    from ui.penther_pc import whatsapp as wa
+
+    pipe = CoreChatPipeline()
+
+    # 1. send() activates WhatsApp first, verifies header, then presses Enter
+    call_order = []
+    with patch("ui.penther_pc.whatsapp._activate_whatsapp", side_effect=lambda: call_order.append("activate")), \
+         patch("ui.penther_pc.whatsapp._focused", return_value=True), \
+         patch("ui.penther_pc.whatsapp.verify_chat_open", side_effect=lambda n: (call_order.append("verify"), True)[1]), \
+         patch("pyautogui.press", side_effect=lambda k: call_order.append(f"press:{k}")):
+        wa.send("Niket Darji")
+        assert call_order == ["activate", "verify", "press:enter"]
+
+    # 2. Whole-word contact match: "Raj" must NOT match "Rajesh"
+    fake_rect = SimpleNamespace(left=0, top=0, right=1200, bottom=800)
+    rajesh_header = SimpleNamespace(ControlTypeName="TextControl", Name="Rajesh", BoundingRectangle=SimpleNamespace(left=450, top=60))
+    fake_auto = SimpleNamespace(
+        GetForegroundControl=lambda: SimpleNamespace(BoundingRectangle=fake_rect),
+        WalkControl=lambda ctrl, maxDepth=8: [(rajesh_header, 1)],
+    )
+    with patch("ui.penther_pc.whatsapp._focused", return_value=True), \
+         patch("pygetwindow.getActiveWindow", return_value=SimpleNamespace(title="WhatsApp")):
+        with patch.dict("sys.modules", {"uiautomation": fake_auto}):
+            assert wa.verify_chat_open("Raj") is False
+
+    # 3. Suffix "<vaat> યાદ રાખ" / "yaad rakh" saves memory
+    r_mem1 = pipe.process("મારો ઓફિસ પિન 4321 યાદ રાખ")
+    assert r_mem1["action"] == "memory_save"
+    r_mem2 = pipe.process("pin 9876 yaad rakh")
+    assert r_mem2["action"] == "memory_save"
+
+    # 4. "કોમ્પ્યુટર લોક કર" asks confirmation
+    r_guj_lock = pipe.process("કોમ્પ્યુટર લોક કર")
+    assert "lock karu?" in r_guj_lock["reply"].lower()
+    pipe.process("na")
+
+    # 5. Typo fixes: "opne watsap" & "volme upp"
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.open_web") as mock_wa_web:
+        r_t1 = pipe.process("opne watsap")
+        assert r_t1["action"] == "whatsapp_chat"
+        mock_wa_web.assert_called_once()
+
+    with patch("ui.penther_pc.services.WindowsControlService.send_media_key") as mock_vol:
+        r_t2 = pipe.process("volme upp")
+        assert r_t2["action"] == "volume_up"
+        mock_vol.assert_called_once_with(0xAF)
+
+    # 6. Incomplete input -> short clarifying question
+    r_inc1 = pipe.process("open")
+    assert r_inc1["action"] == "clarify"
+    assert "?" in r_inc1["reply"]
+    r_inc2 = pipe.process("whatsapp ma")
+    assert r_inc2["action"] == "clarify"
+    assert "?" in r_inc2["reply"]
+
+    # 7. Multi-command: "chrome kholo ane volume vadharo" runs BOTH
+    with patch("core.tool_manager.manager.tool_manager.execute_tool", return_value={"success": True, "message": "ok"}) as mock_exec:
+        r_multi = pipe.process("chrome kholo ane volume vadharo")
+        calls = [c[0][0] for c in mock_exec.call_args_list]
+        assert "open_app" in calls
+        assert "volume_up" in calls
+        assert "|" in r_multi["reply"]
+
+    # 8. Multi-command with sensitive lock still requires confirmation
+    with patch("core.tool_manager.manager.tool_manager.execute_tool", return_value={"success": True, "message": "ok"}), \
+         patch("ctypes.windll.user32.LockWorkStation", create=True) as mock_lock:
+        r_mlock = pipe.process("open chrome and lock pc")
+        assert "lock karu?" in r_mlock["reply"].lower()
+        mock_lock.assert_not_called()
+        pipe.process("na")

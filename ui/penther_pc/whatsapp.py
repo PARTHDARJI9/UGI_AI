@@ -113,6 +113,21 @@ def open_web():
     time.sleep(6)  # let WhatsApp Web finish loading
 
 
+def _activate_whatsapp():
+    """Bring the WhatsApp window to the foreground before verifying or pressing Enter."""
+    try:
+        import pygetwindow
+        wins = [w for w in pygetwindow.getAllWindows() if "whatsapp" in (w.title or "").lower()]
+        if wins:
+            w = wins[0]
+            if w.isMinimized:
+                w.restore()
+            w.activate()
+            time.sleep(0.35)
+    except Exception:
+        pass
+
+
 def verify_chat_open(saved: str, phone: str = "") -> bool:
     """Verify the opened WhatsApp chat HEADER matches the expected contact (ignores search box & chat list)."""
     if not _focused():
@@ -125,7 +140,7 @@ def verify_chat_open(saved: str, phone: str = "") -> bool:
 
     def _matches(text_val: str) -> bool:
         low = (text_val or "").casefold()
-        if tokens and all(t in low for t in tokens):
+        if tokens and all(re.search(rf"(?<!\w){re.escape(t)}(?!\w)", low) for t in tokens):
             return True
         if tail_digits and tail_digits in re.sub(r"\D", "", low):
             return True
@@ -275,8 +290,9 @@ def prepare(name, text):
 
 
 def send(expected_name: str = ""):
-    """Call only after the user says yes and chat header is verified."""
+    """Bring WhatsApp forward, verify chat header, then press Enter only after user confirmation."""
     import pyautogui
+    _activate_whatsapp()
     if not _focused():
         raise RuntimeError("WhatsApp saame nathi, message mokalyo nahi")
     if expected_name and not verify_chat_open(expected_name):

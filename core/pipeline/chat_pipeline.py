@@ -128,12 +128,92 @@ class CoreChatPipeline:
             self.router.advanced_model = name
             self.router.fast_model = name
 
-    def _try_local_command(self, raw: str) -> tuple[str, str] | None:
+    @staticmethod
+    def _normalize_command_typos(text: str) -> str:
+        """Fix common voice/typing typos before routing commands."""
+        typos = {
+            "opne": "open",
+            "opn": "open",
+            "watsap": "whatsapp",
+            "watsapp": "whatsapp",
+            "whatsap": "whatsapp",
+            "whtsapp": "whatsapp",
+            "votsap": "whatsapp",
+            "volme": "volume",
+            "volum": "volume",
+            "valume": "volume",
+            "upp": "up",
+            "dwn": "down",
+            "crome": "chrome",
+            "chorme": "chrome",
+            "youtub": "youtube",
+            "youtbe": "youtube",
+            "notpad": "notepad",
+            "screnshot": "screenshot",
+            "screensht": "screenshot",
+            "weathr": "weather",
+            "wether": "weather",
+            "brighness": "brightness",
+            "britness": "brightness",
+        }
+        out = text
+        for bad, good in typos.items():
+            out = re.sub(rf"\b{bad}\b", good, out, flags=re.IGNORECASE)
+        return out
+
+    @staticmethod
+    def _clarify_incomplete(clean: str) -> str | None:
+        """Return one short clarifying question for incomplete command fragments."""
+        prompts = {
+            "open": "Su open karvu chhe? App ke website nu naam kaho.",
+            "launch": "Kayu app launch karvu chhe?",
+            "start": "Su start karvu chhe?",
+            "khol": "Su kholvu chhe?",
+            "kholo": "Su kholvu chhe?",
+            "close": "Kayu app bandh karvu chhe?",
+            "bandh kar": "Su bandh karvu chhe?",
+            "bandh karo": "Su bandh karvu chhe?",
+            "whatsapp ma": "WhatsApp ma kone message ke chat kholvi chhe?",
+            "whatsapp par": "WhatsApp par kone message ke chat kholvi chhe?",
+            "play": "Kayu song ke video play karvu chhe?",
+            "search": "Su search karvu chhe?",
+            "find file": "Kayi file shodhvi chhe?",
+            "search file": "Kayi file shodhvi chhe?",
+            "add task": "Kayu task add karvu chhe?",
+            "remind me": "Su ane ketla vage yaad apavu?",
+            "remember": "Su yaad rakhvu chhe?",
+            "yaad rakh": "Su yaad rakhvu chhe?",
+            "delete": "Kayi file delete karvi chhe?",
+        }
+        return prompts.get(clean)
+
+    def _try_local_command(self, raw: str, _allow_split: bool = True) -> tuple[str, str] | None:
         """Execute simple commands locally without LLM latency. Returns (reply, action) or None."""
         from ui.penther_pc.services import PersistenceService, WindowsControlService
 
+        raw = self._normalize_command_typos(raw)
         low = raw.lower().strip()
         clean = low.strip(" .!?")
+
+        clarify = self._clarify_incomplete(clean)
+        if clarify:
+            return clarify, "clarify"
+
+        # Multi-command split (e.g. "chrome kholo ane volume vadharo" / "open chrome and volume up")
+        if _allow_split and re.search(r"\s+(?:and|ane|અને|pachi|પછી)\s+", raw, re.I):
+            from ui.penther_pc import whatsapp as wa_mod
+            is_single_compound = (
+                wa_mod.parse(raw) is not None
+                or bool(re.match(r"^(?:routine|remember|remind|yaad|save\s+note|run\s+|terminal|cmd)", clean))
+            )
+            if not is_single_compound:
+                parts = [p.strip() for p in re.split(r"\s+(?:and|ane|અને|pachi|પછી)\s+", raw, flags=re.I) if p.strip()]
+                if len(parts) >= 2:
+                    sub_results = [self._try_local_command(p, _allow_split=False) for p in parts]
+                    if all(r is not None for r in sub_results):
+                        replies = [r[0] for r in sub_results if r]
+                        actions = [r[1] for r in sub_results if r and r[1]]
+                        return " | ".join(replies), (actions[-1] if actions else "multi_command")
 
         # Offline / Cloud / Gemini Key switch
         m_gkey = re.match(r"^(?:gemini\s+key|set\s+gemini\s+key)\s*[:=]?\s*(\S+)$", raw.strip(), re.IGNORECASE)
@@ -181,7 +261,7 @@ class CoreChatPipeline:
             return f"Exact command: `{' '.join(validated)}`\nRun karu? (ha/na)", "confirm_sensitive"
 
         # Dedicated lock / shutdown / restart actions with separate confirmation
-        if any(k in clean for k in ("lock pc", "lock screen", "computer lock", "pc lock")):
+        if any(k in clean for k in ("lock pc", "lock screen", "computer lock", "pc lock", "કોમ્પ્યુટર લોક", "પીસી લોક", "સ્ક્રીન લોક")):
             self._pending_action = {"type": "lock_pc", "label": "Lock PC"}
             return "PC lock karu? (ha/na)", "confirm_sensitive"
 
@@ -254,10 +334,10 @@ class CoreChatPipeline:
             return pilot_engine.run_task(raw, router=self.router), "pilot_run"
 
         # Volume / Mute
-        if any(k in clean for k in ("volume up", "increase volume", "awaj vadhar", "awaj vadharo", "sound up", "અવાજ વધાર")):
+        if any(k in clean for k in ("volume up", "increase volume", "volume vadhar", "awaj vadhar", "awaj vadharo", "sound up", "અવાજ વધાર")):
             res = tool_manager.execute_tool("volume_up")
             return self._tool_reply(res, "Awaj vadhaari didho chhu."), "volume_up"
-        if any(k in clean for k in ("volume down", "decrease volume", "awaj ochho", "awaj ocho", "awaj ochi", "awaj ochhi", "sound down", "અવાજ ઓછો")):
+        if any(k in clean for k in ("volume down", "decrease volume", "volume ochh", "volume och", "volume kam", "awaj ochho", "awaj ocho", "awaj ochi", "awaj ochhi", "sound down", "અવાજ ઓછો")):
             res = tool_manager.execute_tool("volume_down")
             return self._tool_reply(res, "Awaj ochho kari didho chhu."), "volume_down"
         if clean in ("mute", "unmute", "mute audio", "awaj bandh kar", "awaj bandh karo", "મ્યૂટ"):
@@ -326,16 +406,25 @@ class CoreChatPipeline:
                 return "Tamara koi pending task nathi.", "task_list"
             return "Tamara tasks: " + "; ".join(pending[:6]), "task_list"
 
-        # Memory / Notes: save & recall
+        # Memory / Notes: save & recall (prefix OR suffix "yaad rakh" / "યાદ રાખ")
         m_mem_save = re.match(
-            r"^(?:remember\s+(?:that\s+)?(?P<f1>.+)|yaad\s+rakh(?:je)?\s+(?P<f2>.+)|"
+            r"^(?:remember\s+(?:that\s+)?(?P<f1>.+)|yaad\s+rakh(?:je|jo|o)?\s+(?P<f2>.+)|"
             r"save\s+note\s+(?P<f3>.+)|note\s+save\s+kar(?:o)?\s+(?P<f4>.+)|"
-            r"યાદ\s+રાખ(?:જે|ો)?\s+(?P<f5>.+))$",
+            r"યાદ\s+રાખ(?:જે|ો)?\s+(?P<f5>.+)|"
+            r"(?P<f6>.+?)\s+(?:yaad\s+rakh(?:je|jo|o)?|યાદ\s+રાખ(?:જે|ો)?))$",
             raw.strip(),
             re.IGNORECASE,
         )
         if m_mem_save:
-            fact = (m_mem_save.group("f1") or m_mem_save.group("f2") or m_mem_save.group("f3") or m_mem_save.group("f4") or m_mem_save.group("f5") or "").strip(" .!?")
+            fact = (
+                m_mem_save.group("f1")
+                or m_mem_save.group("f2")
+                or m_mem_save.group("f3")
+                or m_mem_save.group("f4")
+                or m_mem_save.group("f5")
+                or m_mem_save.group("f6")
+                or ""
+            ).strip(" .!?")
             db.save_fact(fact)
             db.save_note(fact[:40], fact)
             return f"Yaad rakhi lidhu chhu: '{fact}'.", "memory_save"
