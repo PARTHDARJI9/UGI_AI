@@ -585,3 +585,131 @@ def test_natural_gujarati_news_weather_whatsapp_and_date():
         r6 = pipe.process("search python tutorial")
         assert r6["action"] == "web_search"
         mock_exec.assert_called_once_with("web_search", query="python tutorial")
+
+
+def test_phase1_honest_tool_failures_and_no_llm_lies():
+    from unittest.mock import AsyncMock, MagicMock
+
+    pipe = CoreChatPipeline()
+
+    # 1. Local tool failure must NOT say "kari didhu" / "vadhaari didho"
+    with patch(
+        "core.tool_manager.manager.tool_manager.execute_tool",
+        return_value={"success": False, "message": "Audio device missing"},
+    ):
+        r1 = pipe.process("volume up")
+        assert "Kaam na thayu" in r1["reply"]
+        assert "vadhaari didho" not in r1["reply"]
+
+    # 2. LLM plain text claiming an action happened with no tool call must be blocked
+    with patch.object(
+        pipe.router,
+        "generate_async",
+        new=AsyncMock(return_value=(None, "Closed notepad (Kari didhu chhu.)")),
+    ):
+        r2 = pipe.process("do something unsupported")
+        assert "tool run nathi thayu" in r2["reply"]
+        assert "Closed notepad" not in r2["reply"]
+
+    # 3. LLM tool_call failure must report fail honestly
+    fake_tc = MagicMock()
+    fake_tc.function.name = "open_app"
+    fake_tc.function.arguments = '{"app_name": "xyz"}'
+    fake_msg = MagicMock()
+    fake_msg.tool_calls = [fake_tc]
+    with patch.object(pipe.router, "generate_async", new=AsyncMock(return_value=(None, fake_msg))), \
+         patch(
+             "core.tool_manager.manager.tool_manager.execute_tool",
+             return_value={"success": False, "message": "App not found"},
+         ):
+        r3 = pipe.process("xyz app chalu kari de")
+        assert "fail thayu" in r3["reply"]
+
+    # 4. Normal friendly chat without fake action claims passes through
+    with patch.object(
+        pipe.router,
+        "generate_async",
+        new=AsyncMock(return_value=(None, "Hu majama chhu Parth! Tame kem cho?")),
+    ):
+        r4 = pipe.process("kem cho?")
+        assert "majama chhu" in r4["reply"]
+
+
+def test_phase2_local_commands_and_whatsapp_verify(tmp_path: Path):
+    from ui.penther_pc import whatsapp as wa
+
+    with patch("ui.penther_pc.services.DATA_DIR", tmp_path), patch(
+        "ui.penther_pc.services.STATE_FILE", tmp_path / "state.json"
+    ):
+        pipe = CoreChatPipeline()
+
+        # 1. Close app (graceful, honest when not open)
+        with patch("core.services.daily_assistant.close_pc_app", return_value=(False, "'notepad' ni koi open window mali nathi.")):
+            r_close = pipe.process("close notepad")
+            assert "mali nathi" in r_close["reply"]
+
+        # 2. YouTube play
+        with patch("webbrowser.open") as mock_wb:
+            r_yt = pipe.process("play kesariya song on youtube")
+            assert r_yt["action"] == "youtube_play"
+            assert "youtube.com/results?search_query=kesariya" in mock_wb.call_args[0][0]
+
+        # 3. WhatsApp chat by name
+        with patch("ui.penther_pc.whatsapp.open_chat", return_value="Niket Darji") as mock_oc:
+            r_wc = pipe.process("whatsapp ma niket darji ni chat khol")
+            assert r_wc["action"] == "whatsapp_chat"
+            mock_oc.assert_called_once_with("niket darji")
+
+        # 4. WhatsApp verify safety: must NOT paste/type when verify_chat_open is False
+        with patch("ui.penther_pc.whatsapp.has_app", return_value=True), \
+             patch("os.startfile"), \
+             patch("ui.penther_pc.whatsapp._wait_for_whatsapp"), \
+             patch("ui.penther_pc.whatsapp.verify_chat_open", return_value=False), \
+             patch("ui.penther_pc.whatsapp._paste") as mock_paste, \
+             patch("pyautogui.hotkey"), \
+             patch("pyautogui.press"), \
+             patch("time.sleep"):
+            try:
+                wa.prepare("Unknown Person", "hello")
+                assert False, "Expected RuntimeError when chat cannot be verified"
+            except RuntimeError as exc:
+                assert "verify" in str(exc).lower()
+            # _paste was only called for typing contact search, NEVER for message text "hello"
+            assert all(c[0][0] != "hello" for c in mock_paste.call_args_list)
+
+        # 5. Brightness honest failure
+        with patch(
+            "core.services.daily_assistant.set_pc_brightness",
+            return_value=(False, "Aa PC/monitor brightness control support kartu nathi."),
+        ):
+            r_br = pipe.process("brightness up")
+            assert "support kartu nathi" in r_br["reply"]
+
+        # 6. Add / List task
+        r_t1 = pipe.process("add task finish report")
+        assert r_t1["action"] == "task_add"
+        r_t2 = pipe.process("list tasks")
+        assert "finish report" in r_t2["reply"]
+
+        # 7. Save / Recall memory
+        r_m1 = pipe.process("remember my bike number is GJ01AB1234")
+        assert r_m1["action"] == "memory_save"
+        r_m2 = pipe.process("mari bike number su chhe?")
+        assert "GJ01AB1234" in r_m2["reply"]
+
+        # 8. PC file search (NOT Google!)
+        with patch("core.services.daily_assistant.search_pc_files", return_value=[r"C:\Users\Parth\Documents\notes.txt"]), \
+             patch("webbrowser.open") as mock_web:
+            r_fs = pipe.process("search file notes.txt")
+            assert r_fs["action"] == "file_search"
+            assert "notes.txt" in r_fs["reply"]
+            mock_web.assert_not_called()
+
+        # 9. Lock PC requires confirmation
+        with patch("ctypes.windll.user32.LockWorkStation", create=True) as mock_lock:
+            r_l1 = pipe.process("lock pc")
+            assert "lock karu?" in r_l1["reply"].lower()
+            mock_lock.assert_not_called()
+            r_l2 = pipe.process("ha")
+            assert "lock kari didhu" in r_l2["reply"].lower()
+            mock_lock.assert_called_once()

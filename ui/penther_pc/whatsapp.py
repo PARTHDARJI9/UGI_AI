@@ -113,6 +113,42 @@ def open_web():
     time.sleep(6)  # let WhatsApp Web finish loading
 
 
+def verify_chat_open(saved: str, phone_targeted: bool = False) -> bool:
+    """Verify the active WhatsApp window actually shows the expected contact chat before typing/sending."""
+    if not _focused():
+        return False
+    if phone_targeted:
+        return True
+    tokens = [t.casefold() for t in re.split(r"\s+", (saved or "").strip()) if len(t) >= 2]
+    if not tokens:
+        return False
+    try:
+        import pygetwindow
+        w = pygetwindow.getActiveWindow()
+        title = (w.title or "").casefold() if w else ""
+        if all(t in title for t in tokens):
+            return True
+    except Exception:
+        pass
+    try:
+        import uiautomation as auto
+        ctrl = auto.GetForegroundControl()
+        if ctrl:
+            found_texts: list[str] = []
+            for el, depth in auto.WalkControl(ctrl, maxDepth=6):
+                nm = (getattr(el, "Name", "") or "").strip()
+                if nm:
+                    found_texts.append(nm.casefold())
+                if len(found_texts) >= 40:
+                    break
+            joined = " ".join(found_texts)
+            if all(t in joined for t in tokens):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _prepare_web(saved, phone, text):
     import pyautogui
     if phone:
@@ -120,6 +156,8 @@ def _prepare_web(saved, phone, text):
         webbrowser.open(f"https://web.whatsapp.com/send?phone={digits}&text={urllib.parse.quote(text)}")
         _wait_for_whatsapp(30)
         time.sleep(8)
+        if not verify_chat_open(saved, phone_targeted=True):
+            raise RuntimeError(f"WhatsApp Web ma '{saved}' ni chat verify na thai, etle mokalyu nathi.")
     else:
         open_web()
         pyautogui.hotkey("ctrl", "alt", "/")  # WhatsApp Web chat search
@@ -129,11 +167,55 @@ def _prepare_web(saved, phone, text):
         time.sleep(1.5)
         pyautogui.press("enter")
         time.sleep(1.2)
+        if not verify_chat_open(saved, phone_targeted=False):
+            raise RuntimeError(f"WhatsApp Web ma '{saved}' ni sachi chat verify na thai, etle kai lakhyu nathi.")
         _paste(text)
 
 
+def open_chat(name):
+    """Open a WhatsApp chat by contact name and verify it opened."""
+    import pyautogui
+    saved, phone = lookup(name)
+    if not has_app():
+        if phone:
+            digits = re.sub(r"\D", "", phone)
+            webbrowser.open(f"https://web.whatsapp.com/send?phone={digits}")
+            _wait_for_whatsapp(30)
+        else:
+            open_web()
+            pyautogui.hotkey("ctrl", "alt", "/")
+            time.sleep(0.8)
+            pyautogui.hotkey("ctrl", "a")
+            _paste(saved)
+            time.sleep(1.5)
+            pyautogui.press("enter")
+            time.sleep(1.2)
+        if not verify_chat_open(saved, phone_targeted=bool(phone)):
+            raise RuntimeError(f"WhatsApp ma '{saved}' ni sachi chat verify na thai.")
+        return saved
+
+    if phone:
+        digits = re.sub(r"\D", "", phone)
+        os.startfile(f"whatsapp://send?phone={digits}")
+        _wait_for_whatsapp()
+    else:
+        os.startfile("whatsapp:")
+        _wait_for_whatsapp()
+        pyautogui.hotkey("ctrl", "f")
+        time.sleep(0.6)
+        pyautogui.hotkey("ctrl", "a")
+        _paste(saved)
+        time.sleep(1.2)
+        pyautogui.press("down")
+        pyautogui.press("enter")
+        time.sleep(1.2)
+    if not verify_chat_open(saved, phone_targeted=bool(phone)):
+        raise RuntimeError(f"WhatsApp ma '{saved}' ni sachi chat verify na thai.")
+    return saved
+
+
 def prepare(name, text):
-    """Open the chat and type the message WITHOUT sending it."""
+    """Open the chat, verify it matches, and type the message WITHOUT sending it."""
     import pyautogui
     saved, phone = lookup(name)
     if not has_app():
@@ -143,6 +225,8 @@ def prepare(name, text):
         digits = re.sub(r"\D", "", phone)
         os.startfile(f"whatsapp://send?phone={digits}&text={urllib.parse.quote(text)}")
         _wait_for_whatsapp()
+        if not verify_chat_open(saved, phone_targeted=True):
+            raise RuntimeError(f"WhatsApp ma '{saved}' ni sachi chat verify na thai.")
     else:                         # search by name
         os.startfile("whatsapp:")
         _wait_for_whatsapp()
@@ -154,13 +238,17 @@ def prepare(name, text):
         pyautogui.press("down")
         pyautogui.press("enter")  # open the first result
         time.sleep(1.2)
+        if not verify_chat_open(saved, phone_targeted=False):
+            raise RuntimeError(f"WhatsApp ma '{saved}' ni sachi chat verify na thai, etle kai lakhyu nathi.")
         _paste(text)
     return saved
 
 
-def send():
-    """Call only after the user says yes."""
+def send(expected_name: str = ""):
+    """Call only after the user says yes and chat is verified."""
     import pyautogui
     if not _focused():
         raise RuntimeError("WhatsApp saame nathi, message mokalyo nahi")
+    if expected_name and not verify_chat_open(expected_name, phone_targeted=False):
+        raise RuntimeError(f"WhatsApp ma '{expected_name}' ni chat verify na thai, etle message mokalyo nahi")
     pyautogui.press("enter")

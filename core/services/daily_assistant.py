@@ -121,3 +121,88 @@ def get_routine_steps(name: str) -> list[str] | None:
     store = PersistenceService()
     routines = store.state.get("routines", {})
     return routines.get(name.lower().strip())
+
+
+def close_pc_app(app_name: str) -> tuple[bool, str]:
+    """Gracefully close matching open application windows (never force-kills)."""
+    q = (app_name or "").strip().lower()
+    if not q:
+        return False, "Kayu app bandh karvu chhe e lakho."
+    aliases = {
+        "chrome": "google chrome",
+        "vscode": "visual studio code",
+        "code": "visual studio code",
+        "calc": "calculator",
+        "edge": "microsoft edge",
+    }
+    target = aliases.get(q, q)
+    try:
+        import pygetwindow
+        matches = [
+            w for w in pygetwindow.getAllWindows()
+            if (w.title or "").strip() and (target in w.title.lower() or q in w.title.lower())
+        ]
+        if not matches:
+            return False, f"'{app_name}' ni koi open window mali nathi."
+        closed = 0
+        for w in matches:
+            try:
+                w.close()
+                closed += 1
+            except Exception:
+                pass
+        if closed == 0:
+            return False, f"'{app_name}' close na thayu."
+        return True, f"'{app_name}' bandh kari didhu chhu."
+    except Exception as exc:
+        return False, f"App close karva ma error aavi: {exc}"
+
+
+def set_pc_brightness(delta: int | None = None, level: int | None = None) -> tuple[bool, str]:
+    """Adjust screen brightness if supported by Windows/monitor; otherwise report honestly."""
+    try:
+        import screen_brightness_control as sbc
+        if level is not None:
+            target = max(0, min(100, int(level)))
+            sbc.set_brightness(target)
+            return True, f"Screen brightness {target}% set kari didhi chhu."
+        cur_list = sbc.get_brightness()
+        cur = int(cur_list[0]) if isinstance(cur_list, list) and cur_list else int(cur_list)
+        target = max(0, min(100, cur + (delta or 0)))
+        sbc.set_brightness(target)
+        return True, f"Screen brightness {target}% kari didhi chhu."
+    except Exception:
+        return False, "Aa PC/monitor brightness control support kartu nathi (athva driver available nathi)."
+
+
+def search_pc_files(query: str, max_results: int = 5) -> list[str]:
+    """Search local user folders (Desktop, Documents, Downloads, workspace) for matching files."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    home = os.path.expanduser("~")
+    roots = [
+        os.path.join(home, "Desktop"),
+        os.path.join(home, "Documents"),
+        os.path.join(home, "Downloads"),
+        os.getcwd(),
+    ]
+    found: list[str] = []
+    seen: set[str] = set()
+    for r in roots:
+        if not os.path.isdir(r):
+            continue
+        r_depth = r.rstrip("\\/").count(os.sep)
+        for cur_root, dirs, files in os.walk(r):
+            dirs[:] = [d for d in dirs if d not in (".git", "venv", "__pycache__", "node_modules")]
+            if cur_root.rstrip("\\/").count(os.sep) - r_depth >= 3:
+                dirs[:] = []
+            for fn in files:
+                if q in fn.lower():
+                    full = os.path.join(cur_root, fn)
+                    if full not in seen:
+                        seen.add(full)
+                        found.append(full)
+                        if len(found) >= max_results:
+                            return found
+    return found
