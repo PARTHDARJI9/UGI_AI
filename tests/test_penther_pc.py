@@ -1146,8 +1146,10 @@ def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_pa
     from unittest.mock import AsyncMock
     from core.model_router.router import ModelRouter
     from core.pipeline.chat_pipeline import _TOOL_SCHEMAS
+    from core.tools.desktop_tools import ensure_desktop_tools_registered
     from core.tool_manager.manager import tool_manager
 
+    ensure_desktop_tools_registered()
     # 1. All 25 local functions registered & exposed in _TOOL_SCHEMAS
     schema_names = {t["function"]["name"] for t in _TOOL_SCHEMAS}
     assert len(schema_names) >= 25

@@ -16,7 +16,7 @@ class ModelRouter:
         self.ollama_host = settings.get("OLLAMA_HOST", "http://localhost:11434")
         self.ollama_model = settings.get("OLLAMA_MODEL", "gemma4:e2b")
         self.ollama_vision_model = settings.get("OLLAMA_VISION_MODEL", "moondream")
-        self.gemini_model = settings.get("GEMINI_MODEL", "gemini-flash-latest")
+        self.gemini_model = settings.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
         user_mode = ""
         try:
             from memory.db_manager import db
