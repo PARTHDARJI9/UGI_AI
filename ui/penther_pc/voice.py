@@ -8,6 +8,7 @@ DEFAULT_EDGE_PITCH = "+0Hz"
 DEFAULT_SAPI_RATE = 1
 _lock = threading.Lock()
 _stop_flag = threading.Event()
+_edge_blocked_until = 0.0
 
 _FIXED_GUJ_SPEECH = {
     "awaj vadhaari didho chhu.": "અવાજ વધારી દીધો છું.",
@@ -203,8 +204,9 @@ def _synthesize_gemini_tts(text: str, out_wav_path: str, voice_name: str = "Kore
 
 
 def speak(text, on_start=None, on_end=None):
-    """Blocking: run in a worker thread. Speaks sentence-by-sentence and tracks first_audio_ms."""
+    """Blocking: run in a worker thread. Speaks in 1 natural call (avoids 429/403 delays) and tracks metrics."""
     import time as _t
+    global _edge_blocked_until
     t0 = _t.perf_counter()
     _stop_flag.clear()
     clean_text = _clean_for_speech(text)
@@ -212,23 +214,19 @@ def speak(text, on_start=None, on_end=None):
         if on_end:
             on_end()
         return
-    sentences = _split_sentences(clean_text)
     with _lock:
         try:
-            first_audio_recorded = False
+            fd, path = tempfile.mkstemp(suffix=".mp3")
+            os.close(fd)
             total_play_ms = 0.0
-            for idx, sent in enumerate(sentences):
-                if _stop_flag.is_set():
-                    break
-                fd, path = tempfile.mkstemp(suffix=".mp3")
-                os.close(fd)
-                try:
-                    synthesized = False
+            try:
+                synthesized = False
+                if _t.time() >= _edge_blocked_until:
                     try:
                         asyncio.run(
                             edge_tts.Communicate(
-                                sent,
-                                voice_for(sent),
+                                clean_text,
+                                voice_for(clean_text),
                                 rate=DEFAULT_EDGE_RATE,
                                 pitch=DEFAULT_EDGE_PITCH,
                             ).save(path)
@@ -236,54 +234,54 @@ def speak(text, on_start=None, on_end=None):
                         synthesized = os.path.exists(path) and os.path.getsize(path) > 0
                     except Exception as exc:
                         print(f"[voice] edge-tts failed: {exc}", flush=True)
+                        if "403" in str(exc):
+                            _edge_blocked_until = _t.time() + 300.0
                         synthesized = False
-                    if not synthesized:
-                        wav_path = path[:-4] + ".wav"
-                        if _synthesize_gemini_tts(sent, wav_path):
-                            path = wav_path
-                            synthesized = True
-                    if not synthesized:
-                        try:
-                            from gtts import gTTS
-                            if re.search(r"[\u0A80-\u0AFF]", sent):
-                                lang = "gu"
-                            elif re.search(r"[\u0900-\u097F]", sent):
-                                lang = "hi"
-                            else:
-                                lang = "en"
-                            gTTS(text=sent, lang=lang, **({"tld": "co.in"} if lang == "en" else {})).save(path)
-                            synthesized = os.path.exists(path) and os.path.getsize(path) > 0
-                        except Exception:
-                            synthesized = False
-                    if not synthesized:
-                        if not first_audio_recorded:
-                            last_tts_metrics["first_audio_ms"] = round((_t.perf_counter() - t0) * 1000.0, 1)
-                            first_audio_recorded = True
-                        t_play0 = _t.perf_counter()
-                        _speak_sapi_offline(sent, on_start=(on_start if idx == 0 else None))
-                        total_play_ms += (_t.perf_counter() - t_play0) * 1000.0
-                        continue
+                if not synthesized:
+                    wav_path = path[:-4] + ".wav"
+                    if _synthesize_gemini_tts(clean_text, wav_path):
+                        path = wav_path
+                        synthesized = True
+                if not synthesized:
+                    try:
+                        from gtts import gTTS
+                        if re.search(r"[\u0A80-\u0AFF]", clean_text):
+                            lang = "gu"
+                        elif re.search(r"[\u0900-\u097F]", clean_text):
+                            lang = "hi"
+                        else:
+                            lang = "en"
+                        gTTS(text=clean_text, lang=lang, **({"tld": "co.in"} if lang == "en" else {})).save(path)
+                        synthesized = os.path.exists(path) and os.path.getsize(path) > 0
+                    except Exception:
+                        synthesized = False
+                if not synthesized:
+                    last_tts_metrics["first_audio_ms"] = round((_t.perf_counter() - t0) * 1000.0, 1)
+                    t_play0 = _t.perf_counter()
+                    _speak_sapi_offline(clean_text, on_start=on_start)
+                    total_play_ms = (_t.perf_counter() - t_play0) * 1000.0
+                else:
                     if not pygame.mixer.get_init():
                         pygame.mixer.init()
                     seconds = pygame.mixer.Sound(path).get_length()
                     pygame.mixer.music.load(path)
-                    if not first_audio_recorded:
-                        last_tts_metrics["first_audio_ms"] = round((_t.perf_counter() - t0) * 1000.0, 1)
-                        first_audio_recorded = True
+                    last_tts_metrics["first_audio_ms"] = round((_t.perf_counter() - t0) * 1000.0, 1)
                     t_play0 = _t.perf_counter()
                     pygame.mixer.music.play()
-                    if on_start and idx == 0:
+                    if on_start:
                         on_start(text, seconds)
                     while pygame.mixer.music.get_busy() and not _stop_flag.is_set():
                         pygame.time.wait(40)
                     pygame.mixer.music.unload()
-                    total_play_ms += (_t.perf_counter() - t_play0) * 1000.0
-                finally:
+                    total_play_ms = (_t.perf_counter() - t_play0) * 1000.0
+                last_tts_metrics["playback_ms"] = round(total_play_ms, 1)
+            finally:
+                for p_clean in (path, path[:-4] + ".mp3", path[:-4] + ".wav"):
                     try:
-                        os.remove(path)
+                        if os.path.exists(p_clean):
+                            os.remove(p_clean)
                     except OSError:
                         pass
-            last_tts_metrics["playback_ms"] = round(total_play_ms, 1)
         finally:
             if on_end:
                 on_end()
