@@ -10,8 +10,9 @@ from logs.logger import logger
 
 class STTEngine:
     def __init__(self):
-        # Configuration from .env or defaults
-        self.model_size = os.getenv("STT_MODEL", "small")
+        # 8GB RAM: use Gemini Audio STT by default; never load Whisper 'small'
+        _env_stt = os.getenv("STT_MODEL", "tiny").strip().lower()
+        self.model_size = "tiny" if _env_stt == "small" else _env_stt
         self.device = os.getenv("STT_DEVICE", "cpu")
         self.compute_type = os.getenv("STT_COMPUTE_TYPE", "int8")
         
@@ -27,6 +28,59 @@ class STTEngine:
         self.noise_threshold = 200 # RMS threshold
         self.silence_limit = 2.0   # 2 seconds of silence finishes the sentence
         self.max_recording_time = 15.0 # Stop recording after 15 seconds max
+
+    def _transcribe_with_gemini(self, raw_audio: np.ndarray) -> str:
+        """Transcribe int16 16kHz mono PCM using Gemini Audio API (no Whisper RAM/CPU load)."""
+        import base64
+        import io
+        import json
+        import urllib.request
+        import wave
+
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            try:
+                from config.settings import settings
+                api_key = (settings.GEMINI_API_KEY or "").strip()
+            except Exception:
+                api_key = ""
+        if not api_key or raw_audio is None or len(raw_audio) < 1600:
+            return ""
+        try:
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(self.samplerate)
+                wf.writeframes(raw_audio.astype(np.int16).tobytes())
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            try:
+                from config.settings import settings
+                model_name = settings.GEMINI_MODEL
+            except Exception:
+                model_name = "gemini-3.5-flash-lite"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"text": "Transcribe this speech accurately (Gujarati, Gujlish, Hindi, or English). Return ONLY the exact spoken words, no extra text."},
+                        {"inlineData": {"mimeType": "audio/wav", "data": b64}},
+                    ]
+                }]
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = data["candidates"][0]["content"]["parts"]
+            text = " ".join(p.get("text", "") for p in parts).strip()
+            return self._apply_phonetic_fixes(text) if text else ""
+        except Exception as exc:
+            logger.warning(f"[STTEngine] Gemini STT failed: {exc}")
+            return ""
 
     def _load_model(self):
         """Initialize faster-whisper only once to save RAM and CPU overhead."""
@@ -133,10 +187,13 @@ class STTEngine:
         self._is_listening = False
 
     def transcribe_pcm(self, raw_audio: np.ndarray, language: str | None = None) -> str:
-        """Transcribe an already-recorded int16 PCM buffer immediately (used by Push-to-Talk)."""
+        """Transcribe an already-recorded int16 PCM buffer via Gemini Audio (no Whisper small load)."""
         if raw_audio is None or len(raw_audio) < 1600:
             return ""
-        if self._load_model():
+        text = self._transcribe_with_gemini(raw_audio)
+        if text:
+            return text
+        if os.getenv("ENABLE_OFFLINE_WHISPER", "false").lower() == "true" and self._load_model():
             try:
                 audio_float32 = raw_audio.astype(np.float32) / 32768.0
                 kwargs = {"beam_size": 1}
@@ -179,11 +236,7 @@ class STTEngine:
         return self.listen_and_transcribe(timeout=timeout, phrase_time_limit=phrase_time_limit, language=language)
 
     def listen_and_transcribe(self, timeout=8, phrase_time_limit=14, language: str | None = None) -> str:
-        """Records microphone speech until silence is detected, then transcribes rapidly using faster-whisper."""
-        if not self._load_model():
-            logger.error("[STTEngine] Cannot transcribe without STT model.")
-            return ""
-
+        """Records microphone speech until silence is detected, then transcribes via Gemini Audio (no Whisper small)."""
         # Using state manager if injected, otherwise assume no interruption
         is_interrupted = False
         if hasattr(self, 'state_manager') and self.state_manager:
@@ -237,47 +290,9 @@ class STTEngine:
             if not recorded_frames:
                 return ""
 
-            # Concatenate chunks
+            # Concatenate chunks & transcribe via Gemini Audio (no Whisper small)
             raw_audio = np.concatenate(recorded_frames)
-            
-            # Whisper expects float32 audio mapped between -1 and 1
-            audio_float32 = raw_audio.astype(np.float32) / 32768.0
-            
-            logger.info("[STTEngine] Transcribing audio buffer...")
-            transcribe_kwargs = {"beam_size": 1}
-            if language:
-                transcribe_kwargs["language"] = language
-            segments, info = self.model.transcribe(audio_float32, **transcribe_kwargs)
-            
-            transcription = " ".join([segment.text for segment in segments]).strip()
-            
-            if transcription:
-                # Common phonetic corrections
-                corrected = transcription.lower().strip()
-                replacements = {
-                    "croat": "chrome",
-                    "crome": "chrome",
-                    "watsapp": "whatsapp",
-                    "whatapp": "whatsapp",
-                    "votsapp": "whatsapp",
-                    "panther": "penther",
-                    "not bad": "notepad",
-                    "note pad": "notepad",
-                    "not pad": "notepad",
-                    "yuji": "ugi",
-                    "you gi": "ugi",
-                    "calculator": "calculator",
-                    "calc": "calculator",
-                    "code": "vs code",
-                    "visual studio": "vs code",
-                }
-                for old_w, new_w in replacements.items():
-                    corrected = corrected.replace(old_w, new_w)
-                    
-                logger.info(f"[STTEngine] 🗣️ Detected ({info.language}): '{corrected}'")
-                return corrected
-                
-            return ""
+            return self.transcribe_pcm(raw_audio, language=language)
 
         except Exception as e:
             logger.error(f"[STTEngine] Recording/Transcription error: {e}")

@@ -84,8 +84,13 @@ class CoreVoiceLoop:
             return
         threading.Thread(target=self.run_once, daemon=True).start()
 
-    def run_once(self, stt_callable: Callable[[], str] | None = None) -> dict:
-        """Execute one full wake -> STT -> CoreChatPipeline -> TTS cycle and log timings."""
+    @staticmethod
+    def _is_stop_phrase(text: str) -> bool:
+        clean = re.sub(r"[.!?,\s]+", " ", (text or "").lower()).strip()
+        return clean in ("bas", "bye", "chup", "chup thav", "bandh kar", "stop", "બસ", "બાય", "ચૂપ")
+
+    def run_once(self, stt_callable: Callable[[], str] | None = None, follow_up_callable: Callable[[], str] | None = None) -> dict:
+        """Wake word once -> 8s follow-up conversation until silent or 'bas/bye/chup'. Blocks self-echo."""
         if not self._busy.acquire(blocking=False):
             return {}
         t_start = time.perf_counter()
@@ -96,81 +101,83 @@ class CoreVoiceLoop:
             self.wakeword.pause()
             self.wakeword.play_acknowledgment_tone()
 
-            # 1. LISTENING (Gujarati / Hindi / English STT)
-            self.on_state("listening")
-            t_stt0 = time.perf_counter()
-            if stt_callable is not None:
-                transcript = (stt_callable() or "").strip()
-            else:
-                transcript = (stt_engine.listen(timeout=6, phrase_time_limit=8) or "").strip()
-            stt_ms = (time.perf_counter() - t_stt0) * 1000.0
+            turn_idx = 0
+            while True:
+                if turn_idx > 0 and stt_callable is not None and follow_up_callable is None:
+                    break
+                # 1. LISTENING (Gemini Audio STT)
+                self.on_state("listening")
+                t_stt0 = time.perf_counter()
+                if turn_idx == 0:
+                    transcript = (stt_callable() if stt_callable is not None else stt_engine.listen(timeout=6, phrase_time_limit=8)) or ""
+                elif follow_up_callable is not None:
+                    transcript = follow_up_callable() or ""
+                else:
+                    transcript = stt_engine.listen(timeout=8, phrase_time_limit=8) or ""
+                transcript = transcript.strip()
+                stt_ms = (time.perf_counter() - t_stt0) * 1000.0
 
-            if not transcript:
+                if not transcript:
+                    if turn_idx == 0:
+                        total_ms = (time.perf_counter() - t_start) * 1000.0
+                        self.last_timings = {"stt_ms": round(stt_ms, 1), "understand_ms": 0.0, "action_ms": 0.0, "brain_ms": 0.0, "tts_ms": 0.0, "total_ms": round(total_ms, 1)}
+                        logger.info(f"[VoiceLoop] No speech | STT={stt_ms:.1f}ms | total={total_ms:.1f}ms")
+                    break
+
+                if self._is_stop_phrase(transcript):
+                    logger.info(f"[VoiceLoop] Stop phrase '{transcript}' received; ending conversation.")
+                    break
+
+                # 2. THINKING (Brain)
+                self.on_state("thinking")
+                t_brain0 = time.perf_counter()
+                res = self.pipeline.process(transcript)
+                reply = (res.get("reply") or "").strip()
+                brain_ms = (time.perf_counter() - t_brain0) * 1000.0
+                timings = res.get("timings") or {}
+                understand_ms = float(timings.get("understand_ms", brain_ms))
+                action_ms = float(timings.get("action_ms", 0.0))
+
+                self.on_turn(transcript, reply)
+
+                # 3. SPEAKING (TTS; wakeword remains paused so Panther never hears herself)
+                self.on_state("speaking")
+                t_tts0 = time.perf_counter()
+                first_audio_ms = 0.0
+                playback_ms = 0.0
+                if reply and not self._interrupted.is_set():
+                    dur = max(1.0, min(15.0, len(reply) / 14.0))
+                    self.on_lipsync(reply[:480], dur)
+                    self.speak_fn(reply[:480])
+                    try:
+                        from ui.penther_pc import voice as penther_voice
+                        first_audio_ms = float(penther_voice.last_tts_metrics.get("first_audio_ms", 0.0))
+                        playback_ms = float(penther_voice.last_tts_metrics.get("playback_ms", 0.0))
+                    except Exception:
+                        pass
+                    self.on_lipsync_stop()
+                tts_ms = (time.perf_counter() - t_tts0) * 1000.0
+                if first_audio_ms == 0.0 and tts_ms > 0:
+                    first_audio_ms = tts_ms
+
                 total_ms = (time.perf_counter() - t_start) * 1000.0
-                self.last_timings = {"stt_ms": round(stt_ms, 1), "understand_ms": 0.0, "action_ms": 0.0, "brain_ms": 0.0, "tts_ms": 0.0, "total_ms": round(total_ms, 1)}
-                logger.info(f"[VoiceLoop] No speech | listen={stt_ms:.1f}ms | total={total_ms:.1f}ms")
-                self.on_state("idle")
-                return self.last_timings
+                self.last_timings = {
+                    "stt_ms": round(stt_ms, 1),
+                    "understand_ms": round(understand_ms, 1),
+                    "action_ms": round(action_ms, 1),
+                    "brain_ms": round(brain_ms, 1),
+                    "first_audio_ms": round(first_audio_ms, 1),
+                    "playback_ms": round(playback_ms, 1),
+                    "tts_ms": round(tts_ms, 1),
+                    "total_ms": round(total_ms, 1),
+                }
+                logger.info(
+                    f"[VoiceLoop] TIMING | STT={stt_ms:.1f}ms | Brain={brain_ms:.1f}ms | TTS={tts_ms:.1f}ms | total={total_ms:.1f}ms"
+                )
+                # Cooldown so speaker echo decays before 8s follow-up listening
+                time.sleep(0.35)
+                turn_idx += 1
 
-            # 2. THINKING (CoreChatPipeline: Fast local router / ModelRouter -> Tools -> MemoryDB)
-            self.on_state("thinking")
-            t_brain0 = time.perf_counter()
-            res = self.pipeline.process(transcript)
-            reply = (res.get("reply") or "").strip()
-            brain_ms = (time.perf_counter() - t_brain0) * 1000.0
-            timings = res.get("timings") or {}
-            understand_ms = float(timings.get("understand_ms", brain_ms))
-            action_ms = float(timings.get("action_ms", 0.0))
-
-            self.on_turn(transcript, reply)
-
-            # 3. SPEAKING (Streaming sentence-by-sentence TTS + interruptible barge-in; wakeword stays paused)
-            self.on_state("speaking")
-            t_tts0 = time.perf_counter()
-            first_audio_ms = 0.0
-            playback_ms = 0.0
-            if reply and not self._interrupted.is_set():
-                sentences = [s.strip() for s in re.split(r"(?<=[.!?।\n])\s+", reply[:480]) if s.strip()]
-                if not sentences:
-                    sentences = [reply[:240]]
-                for idx, sent in enumerate(sentences):
-                    if self._interrupted.is_set():
-                        break
-                    dur = max(1.0, min(12.0, len(sent) / 14.0))
-                    self.on_lipsync(sent, dur)
-                    self.speak_fn(sent)
-                    if idx == 0:
-                        try:
-                            from ui.penther_pc import voice as penther_voice
-                            first_audio_ms = float(penther_voice.last_tts_metrics.get("first_audio_ms", 0.0))
-                            playback_ms += float(penther_voice.last_tts_metrics.get("playback_ms", 0.0))
-                        except Exception:
-                            pass
-                    else:
-                        try:
-                            from ui.penther_pc import voice as penther_voice
-                            playback_ms += float(penther_voice.last_tts_metrics.get("playback_ms", 0.0))
-                        except Exception:
-                            pass
-                self.on_lipsync_stop()
-            tts_ms = (time.perf_counter() - t_tts0) * 1000.0
-            if first_audio_ms == 0.0 and tts_ms > 0:
-                first_audio_ms = tts_ms
-
-            total_ms = (time.perf_counter() - t_start) * 1000.0
-            self.last_timings = {
-                "stt_ms": round(stt_ms, 1),
-                "understand_ms": round(understand_ms, 1),
-                "action_ms": round(action_ms, 1),
-                "brain_ms": round(brain_ms, 1),
-                "first_audio_ms": round(first_audio_ms, 1),
-                "playback_ms": round(playback_ms, 1),
-                "tts_ms": round(tts_ms, 1),
-                "total_ms": round(total_ms, 1),
-            }
-            logger.info(
-                f"[VoiceLoop] TIMING | listen={stt_ms:.1f}ms | model={brain_ms:.1f}ms | first_audio={first_audio_ms:.1f}ms | playback={playback_ms:.1f}ms | total={total_ms:.1f}ms"
-            )
             self.on_state("idle")
             return self.last_timings
         finally:

@@ -1360,3 +1360,49 @@ def test_bhag2_message_first_keywords_60s_expiry_and_clarify():
         r_c2 = pipe.process("notepad")
         assert r_c2["action"] == "open_app"
         mock_open.assert_called_once_with("open_app", app_name="notepad")
+
+
+def test_bhag3_gemini_stt_continuous_loop_stop_words_and_timings():
+    import json as _json
+    import numpy as np
+    from core.voice.stt_engine import STTEngine
+    from core.voice.voice_loop import CoreVoiceLoop
+
+    # 1. Gemini Audio STT (never loads Whisper 'small')
+    stt = STTEngine()
+    assert stt.model_size != "small"
+    fake_api_resp = _json.dumps({
+        "candidates": [{"content": {"parts": [{"text": "aaj nu weather"}]}}]
+    }).encode()
+    class _FakeResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return fake_api_resp
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), \
+         patch("urllib.request.urlopen", return_value=_FakeResp()), \
+         patch.object(stt, "_load_model") as mock_whisper:
+        out_txt = stt.transcribe_pcm(np.ones(3200, dtype=np.int16))
+        assert out_txt == "aaj nu weather"
+        mock_whisper.assert_not_called()
+
+    # 2. Continuous follow-up loop, "bas/bye/chup" stop, self-echo pause, and STT/Brain/TTS timings
+    pipe = CoreChatPipeline()
+    turns = []
+    loop = CoreVoiceLoop(
+        pipeline=pipe,
+        on_turn=lambda u, a: turns.append((u, a)),
+        speak_fn=lambda _t: None,
+    )
+    loop.running = True
+    follow_seq = iter(["ketla vagya", "bas"])
+    with patch.object(loop.wakeword, "pause") as mock_pause, \
+         patch.object(loop.wakeword, "resume") as mock_resume, \
+         patch.object(loop.wakeword, "play_acknowledgment_tone"):
+        timings = loop.run_once(
+            stt_callable=lambda: "time",
+            follow_up_callable=lambda: next(follow_seq, ""),
+        )
+        mock_pause.assert_called_once()
+        mock_resume.assert_called_once()
+        assert len(turns) == 2
+        assert "stt_ms" in timings and "brain_ms" in timings and "tts_ms" in timings
