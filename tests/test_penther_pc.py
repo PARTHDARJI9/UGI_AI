@@ -1048,6 +1048,21 @@ def test_bhag_a_voice_and_bhag_b_chrome_profiles(tmp_path: Path):
     sents = vmod._split_sentences("પહેલું વાક્ય. બીજું વાક્ય! ત્રીજું વાક્ય?")
     assert len(sents) == 3
 
+    # Gemini TTS WAV synthesis (mocked HTTP)
+    fake_pcm = b"\x01\x00" * 2400
+    fake_resp = _json.dumps({
+        "candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "audio/L16", "data": __import__("base64").b64encode(fake_pcm).decode()}}]}}]
+    }).encode()
+    class _FakeResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read(self): return fake_resp
+    wav_out = str(tmp_path / "gtts_test.wav")
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}), \
+         patch("urllib.request.urlopen", return_value=_FakeResp()):
+        assert vmod._synthesize_gemini_tts("નમસ્તે પાર્થ", wav_out) is True
+        assert Path(wav_out).stat().st_size > 44
+
     # --- BHAG B: WhatsApp + Chrome Profiles ---
     ls_file = tmp_path / "Local State"
     ls_file.write_text(_json.dumps({

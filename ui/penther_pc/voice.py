@@ -1,5 +1,5 @@
 """Female voice for PENTHER: edge-tts -> gTTS -> offline female Windows SAPI."""
-import asyncio, os, re, sys, tempfile, threading
+import asyncio, base64, json, os, re, sys, tempfile, threading, urllib.request, wave
 import edge_tts, pygame
 
 VOICES = {"gu": "gu-IN-DhwaniNeural", "hi": "hi-IN-SwaraNeural", "en": "en-IN-NeerjaNeural"}
@@ -162,6 +162,46 @@ def voice_for(text):
     return VOICES["en"]
 
 
+def _synthesize_gemini_tts(text: str, out_wav_path: str, voice_name: str = "Kore") -> bool:
+    """Synthesize natural human-like female Gujarati/English speech via Gemini TTS (24kHz PCM -> WAV)."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        try:
+            from config.settings import settings
+            api_key = (settings.GEMINI_API_KEY or "").strip()
+        except Exception:
+            api_key = ""
+    if not api_key or not text.strip():
+        return False
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}"
+        payload = {
+            "contents": [{"parts": [{"text": f"Speak naturally and warmly as a friendly female assistant: {text}"}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+            },
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        b64 = data["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+        pcm = base64.b64decode(b64)
+        with wave.open(out_wav_path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(pcm)
+        return os.path.exists(out_wav_path) and os.path.getsize(out_wav_path) > 44
+    except Exception as exc:
+        print(f"[voice] Gemini TTS failed: {exc}", flush=True)
+        return False
+
+
 def speak(text, on_start=None, on_end=None):
     """Blocking: run in a worker thread. Speaks sentence-by-sentence and tracks first_audio_ms."""
     import time as _t
@@ -197,6 +237,11 @@ def speak(text, on_start=None, on_end=None):
                     except Exception as exc:
                         print(f"[voice] edge-tts failed: {exc}", flush=True)
                         synthesized = False
+                    if not synthesized:
+                        wav_path = path[:-4] + ".wav"
+                        if _synthesize_gemini_tts(sent, wav_path):
+                            path = wav_path
+                            synthesized = True
                     if not synthesized:
                         try:
                             from gtts import gTTS
