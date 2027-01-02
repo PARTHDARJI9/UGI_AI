@@ -26,15 +26,22 @@ OPEN = rf"^\s*{APP}\s*(?:open|ઓપન|ખોલ(?:ી)?|khol(?:i)?)\s*(?:kar(?
 LEAD = rf"^\s*(?:(?:hey\s+)?(?:penther|panther|પેન્થર)[\s,]+)?(?:{APP}\s*(?:par|pe|ma|per|પર|પે|માં|पर|पे|में)?\s*)?"
 
 
+_INTERROGATIVE_CONTACTS = {"kono", "kon", "koino", "koi", "kone", "whose", "who", "કોનો", "કોણ", "કોને"}
+
+
 def parse(command):
     """Return (contact, message), or None if this is not a message command."""
     s = re.sub(OPEN, "", command.strip(), flags=re.I)
     s = re.sub(LEAD, "", s, flags=re.I)
     s = re.sub(r"^(?:માં|પર)\s*", "", s)
+    if re.search(r"\b(?:aavelo|aavyo|aavya|unread|incoming|received)\b|આવેલો|આવ્યો", s, flags=re.I):
+        return None
     for p in PATTERNS:
         m = re.match(p, s, flags=re.I | re.S)
         if m:
             name = re.sub(rf"\s+(?:on\s+)?{APP}$", "", m["name"].strip(), flags=re.I)
+            if name.strip().casefold() in _INTERROGATIVE_CONTACTS:
+                return None
             return name, m["text"].strip()
     return None
 
@@ -261,6 +268,30 @@ def open_whatsapp_smart(profile_hint: str = "") -> tuple[str, str]:
     folder = profiles[0]["folder"] if len(profiles) == 1 else ""
     open_web(profile_folder=folder)
     return "opened", "Chrome ma WhatsApp Web kholi didhu chhe."
+
+
+def read_unread_chats() -> tuple[str, list[str]]:
+    """Open WhatsApp and check visible unread chat items via UIAutomation (never sends anything)."""
+    status, msg = open_whatsapp_smart()
+    if status == "ask_profile":
+        return "ask_profile", [msg]
+    unread: list[str] = []
+    try:
+        import uiautomation as auto
+        ctrl = auto.GetForegroundControl()
+        if ctrl and "whatsapp" in (getattr(ctrl, "Name", "") or "").lower():
+            for el, _d in auto.WalkControl(ctrl, maxDepth=8):
+                ctype = (getattr(el, "ControlTypeName", "") or "").lower()
+                if "listitem" not in ctype:
+                    continue
+                nm = (getattr(el, "Name", "") or "").strip()
+                if nm and "unread" in nm.lower():
+                    unread.append(nm)
+                    if len(unread) >= 5:
+                        break
+    except Exception:
+        pass
+    return "ok", unread
 
 
 def open_web(profile_folder: str = ""):

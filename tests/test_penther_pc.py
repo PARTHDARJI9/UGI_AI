@@ -1279,3 +1279,12 @@ def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_pa
         assert "shu message moklvo chhe?" in r_d1["reply"]
         r_d2 = pipe.process("whatsapp open kar and niket ne mes kar ke hu 5 minit ma avu")
         assert "Mokalu?" in r_d2["reply"]
+
+    # 6. "whatsapp ma kono message aavelo che mane janav jo" must NOT send to 'kono'
+    from ui.penther_pc import whatsapp as wa
+    assert wa.parse("whatsapp ma kono message aavelo che mane janav jo") is None
+    with patch("ui.penther_pc.whatsapp.read_unread_chats", return_value=("ok", ["Niket Darji (2 unread messages)"])):
+        r_unr = pipe.process("whatsapp ma kono message aavelo che mane janav jo")
+        assert r_unr["action"] == "whatsapp_chat"
+        assert "Niket Darji" in r_unr["reply"]
+        assert "mokli" not in r_unr["reply"].lower()

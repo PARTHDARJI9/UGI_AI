@@ -271,6 +271,19 @@ class CoreChatPipeline:
             except Exception as exc:
                 return f"WhatsApp na khulyu: {exc}", "whatsapp_chat"
 
+        if re.search(
+            r"(?:whats\s?app|વોટ્સએપ).*(?:kono|kon|koino|whose|unread|aavelo|aavyo|કોનો|આવેલો|આવ્યો).*(?:msg|message|મેસેજ)|"
+            r"(?:check|read)\s+(?:my\s+)?whats\s?app\s+(?:messages?|chats?)",
+            clean,
+        ):
+            status, items = wa.read_unread_chats()
+            if status == "ask_profile":
+                self._pending_chrome_choice = {"mode": "open"}
+                return items[0], "whatsapp_chat"
+            if items:
+                return "WhatsApp ma aa unread chats dekhay chhe: " + " | ".join(items), "whatsapp_chat"
+            return "WhatsApp kholi didhu chhe — koi unread message badge detect nathi thayu (screen par direct joi shako cho).", "whatsapp_chat"
+
         parsed = wa.parse(raw)
         if parsed is not None:
             name, msg = parsed
