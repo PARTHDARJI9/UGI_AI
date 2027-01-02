@@ -83,6 +83,7 @@ class CoreChatPipeline:
         self._pending_action: dict | None = None
         self._pending_whatsapp: dict | None = None
         self._pending_chrome_choice: dict | None = None
+        self._pending_clarify: dict | None = None
 
     def set_model(self, model_name: str):
         name = (model_name or "").strip()
@@ -165,7 +166,25 @@ class CoreChatPipeline:
 
         clarify = self._clarify_incomplete(clean)
         if clarify:
+            self._pending_clarify = {"prefix": clean}
             return clarify, "clarify"
+
+        # BHAG 2: Message command MUST be detected FIRST — everything after 'ke' is message text (even 'shutdown'/'volume')
+        from ui.penther_pc import whatsapp as wa
+        parsed_first = wa.parse(raw)
+        if parsed_first is not None:
+            name, msg = parsed_first
+            if not wa.has_app() and not (db.get_preference("whatsapp_chrome_profile") or "").strip():
+                profs = wa.list_chrome_profiles()
+                if len(profs) >= 2:
+                    self._pending_chrome_choice = {"mode": "message", "name": name, "message": msg}
+                    return f"Kaya Chrome ma kholu?\n{wa.format_chrome_profiles(profs)}", "whatsapp_chat"
+            try:
+                saved_name = wa.prepare(name, msg)
+                self._pending_whatsapp = {"name": saved_name, "message": msg, "expires_at": time.time() + 60.0}
+                return f"{saved_name} ne aa message lakhyo chhe:\n\"{msg}\"\nMokalu? (ha/na)", "whatsapp_chat"
+            except RuntimeError as exc:
+                return str(exc), "whatsapp_chat"
 
         # Multi-command split (e.g. "chrome kholo ane volume vadharo" / "open chrome and volume up")
         if _allow_split and re.search(r"\s+(?:and|ane|અને|pachi|પછી)\s+", raw, re.I):
@@ -229,24 +248,24 @@ class CoreChatPipeline:
             validated = self._validate_safe_command(argv)
             if validated is None:
                 return f"Suraksha mate aa command ke arguments allow nathi: `{cmd}`", "blocked"
-            self._pending_action = {"type": "argv", "argv": validated, "label": " ".join(validated)}
+            self._pending_action = {"type": "argv", "argv": validated, "label": " ".join(validated), "expires_at": time.time() + 60.0}
             return f"Exact command: `{' '.join(validated)}`\nRun karu? (ha/na)", "confirm_sensitive"
 
         # Dedicated lock / shutdown / restart actions with separate confirmation
         if any(k in clean for k in ("lock pc", "lock screen", "computer lock", "pc lock", "કોમ્પ્યુટર લોક", "પીસી લોક", "સ્ક્રીન લોક")):
-            self._pending_action = {"type": "lock_pc", "label": "Lock PC"}
+            self._pending_action = {"type": "lock_pc", "label": "Lock PC", "expires_at": time.time() + 60.0}
             return "PC lock karu? (ha/na)", "confirm_sensitive"
 
         if any(k in clean for k in ("shutdown", "shut down", "restart pc", "reboot pc", "power off")):
             mode = "restart" if ("restart" in clean or "reboot" in clean) else "shutdown"
             argv = ["shutdown", "/r", "/t", "5"] if mode == "restart" else ["shutdown", "/s", "/t", "5"]
-            self._pending_action = {"type": "shutdown", "argv": argv, "label": f"PC {mode}"}
+            self._pending_action = {"type": "shutdown", "argv": argv, "label": f"PC {mode}", "expires_at": time.time() + 60.0}
             return f"Separate confirmation — PC {mode} (`{' '.join(argv)}`) karu? (ha/na)", "confirm_sensitive"
 
         m_del = re.match(r"^(?:delete|remove|rm)\s+(?:file\s+)?(.+)$", raw.strip(), re.IGNORECASE)
         if m_del:
             target = m_del.group(1).strip(" '\"")
-            self._pending_action = {"type": "delete", "path": target, "label": f"delete '{target}'"}
+            self._pending_action = {"type": "delete", "path": target, "label": f"delete '{target}'", "expires_at": time.time() + 60.0}
             return f"Exact command: delete `{target}`\nRun karu? (ha/na)", "confirm_sensitive"
 
         # WhatsApp commands -> handled directly by ui/penther_pc/whatsapp.py
@@ -283,21 +302,6 @@ class CoreChatPipeline:
             if items:
                 return "WhatsApp ma aa unread chats dekhay chhe: " + " | ".join(items), "whatsapp_chat"
             return "WhatsApp kholi didhu chhe — koi unread message badge detect nathi thayu (screen par direct joi shako cho).", "whatsapp_chat"
-
-        parsed = wa.parse(raw)
-        if parsed is not None:
-            name, msg = parsed
-            if not wa.has_app() and not (db.get_preference("whatsapp_chrome_profile") or "").strip():
-                profs = wa.list_chrome_profiles()
-                if len(profs) >= 2:
-                    self._pending_chrome_choice = {"mode": "message", "name": name, "message": msg}
-                    return f"Kaya Chrome ma kholu?\n{wa.format_chrome_profiles(profs)}", "whatsapp_chat"
-            try:
-                saved_name = wa.prepare(name, msg)
-                self._pending_whatsapp = {"name": saved_name, "message": msg}
-                return f"{saved_name} ne message lakhyo chhe. Mokalu?", "whatsapp_chat"
-            except RuntimeError as exc:
-                return str(exc), "whatsapp_chat"
 
         m_wa_draft = re.match(
             r"^(?:whats\s?app\s*(?:open|khol(?:o)?)\s*(?:kar(?:o)?\s*(?:and|ane)|kari\s*ne|and|ane)?\s*)?"
@@ -755,12 +759,25 @@ class CoreChatPipeline:
                 db.add_message("assistant", reply)
                 return {"reply": reply, "action": "whatsapp_chat", "source": "core/whatsapp", "timings": {"understand_ms": 0.5, "action_ms": 1.0}}
 
-        # Handle pending confirmations ('haa'/'yes'/'na') for WhatsApp or sensitive actions
+        if self._pending_clarify is not None:
+            clar = self._pending_clarify
+            self._pending_clarify = None
+            combined = f"{clar['prefix']} {raw}".strip()
+            local_comb = self._try_local_command(combined)
+            if local_comb is not None:
+                reply_c, act_c = local_comb
+                db.add_message("assistant", reply_c)
+                return {"reply": reply_c, "action": act_c, "source": "core/local", "timings": {"understand_ms": 1.0, "action_ms": 1.0}}
+            raw = combined
+
+        # Handle pending confirmations ('haa'/'yes'/'na') with 60-second expiry
         if self._pending_whatsapp is not None and low in yes_words + no_words:
             t_act0 = time.perf_counter()
             pending = self._pending_whatsapp
             self._pending_whatsapp = None
-            if low in yes_words:
+            if low in yes_words and time.time() > float(pending.get("expires_at") or (time.time() + 60)):
+                reply = "Confirmation no 60 second no samay puro thayo chhe. Fari command aapo."
+            elif low in yes_words:
                 try:
                     wa.send(pending["name"])
                     reply = f"{pending['name']} ne message mokli didho chhe."
@@ -775,7 +792,11 @@ class CoreChatPipeline:
 
         if self._pending_action is not None and low in yes_words + no_words:
             t_act0 = time.perf_counter()
-            reply = self._execute_pending_action(low in yes_words)
+            if low in yes_words and time.time() > float(self._pending_action.get("expires_at") or (time.time() + 60)):
+                self._pending_action = None
+                reply = "Confirmation no 60 second no samay puro thayo chhe. Fari command aapo."
+            else:
+                reply = self._execute_pending_action(low in yes_words)
             act_ms = (time.perf_counter() - t_act0) * 1000.0
             db.add_message("assistant", reply)
             logger.info(f"[Pipeline] TIMING | understand=0.5ms | action={act_ms:.1f}ms | source=local/confirm")
@@ -895,8 +916,8 @@ class CoreChatPipeline:
                         msg_txt = str(args.get("message_text") or "").strip()
                         try:
                             saved_name = wa.prepare(contact, msg_txt)
-                            self._pending_whatsapp = {"name": saved_name, "message": msg_txt}
-                            confirm_reply = f"{saved_name} ne message lakhyo chhe. Mokalu?"
+                            self._pending_whatsapp = {"name": saved_name, "message": msg_txt, "expires_at": time.time() + 60.0}
+                            confirm_reply = f"{saved_name} ne aa message lakhyo chhe:\n\"{msg_txt}\"\nMokalu? (ha/na)"
                         except RuntimeError as exc:
                             confirm_reply = str(exc)
                         break

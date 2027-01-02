@@ -188,7 +188,9 @@ def test_whatsapp_phrases_confirmation_and_mocked_sending():
         res = pipe.process("whatsapp par niket darji ne msg karo ke hu 5 minit ma avu")
         mock_prep.assert_called_once_with("niket darji", "hu 5 minit ma avu")
         mock_send.assert_not_called()
-        assert res["reply"] == "Niket Darji ne message lakhyo chhe. Mokalu?"
+        assert "Niket Darji" in res["reply"]
+        assert "hu 5 minit ma avu" in res["reply"]
+        assert "Mokalu?" in res["reply"]
 
         # User answers "haa" -> send() is called
         res_yes = pipe.process("haa")
@@ -202,7 +204,9 @@ def test_whatsapp_phrases_confirmation_and_mocked_sending():
         res = pipe.process("whatsapp par niket darji ne msg karo ke hu 5 minit ma avu")
         mock_prep.assert_called_once_with("niket darji", "hu 5 minit ma avu")
         mock_send.assert_not_called()
-        assert res["reply"] == "Niket Darji ne message lakhyo chhe. Mokalu?"
+        assert "Niket Darji" in res["reply"]
+        assert "hu 5 minit ma avu" in res["reply"]
+        assert "Mokalu?" in res["reply"]
         res_ha = pipe.process("ha")
         mock_send.assert_called_once()
         assert "mokli didho" in res_ha["reply"].lower()
@@ -1318,3 +1322,41 @@ def test_bhag1_no_fake_send_delete_lock_and_question_guard():
         with patch.object(pipe.router, "generate_async", new=AsyncMock(return_value=(None, fake_txt))):
             r = pipe.process("test sensitive guard")
             assert "confirmation pachi j code thi thay chhe" in r["reply"]
+
+
+def test_bhag2_message_first_keywords_60s_expiry_and_clarify():
+    import time as _t
+    from ui.penther_pc import whatsapp as wa
+
+    pipe = CoreChatPipeline()
+
+    # 1. "ke" pachi nu badhu message che (shutdown / volume jeva shabd hoy to pan)
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=True), \
+         patch("ui.penther_pc.whatsapp.prepare", return_value="Niket Darji") as mock_prep, \
+         patch("ui.penther_pc.whatsapp.send") as mock_send:
+        r1 = pipe.process("niket ne msg kar ke pc shutdown karje")
+        assert r1["action"] == "whatsapp_chat"
+        assert "Niket Darji" in r1["reply"]
+        assert "pc shutdown karje" in r1["reply"]
+        assert "Mokalu?" in r1["reply"]
+        mock_prep.assert_called_once_with("niket", "pc shutdown karje")
+        mock_send.assert_not_called()
+
+        # 2. 60-second confirmation expiry
+        pipe._pending_whatsapp["expires_at"] = _t.time() - 1.0
+        r_exp = pipe.process("ha")
+        assert "60 second" in r_exp["reply"]
+        mock_send.assert_not_called()
+
+    # 3. kahi de / lakh / Gujarati lipi preserve exact message words
+    assert wa.parse("niket ne kahi de ke hu modo aavish") == ("niket", "hu modo aavish")
+    assert wa.parse("niket ne lakh ke call karje") == ("niket", "call karje")
+    assert wa.parse("નિકેતને કહી દે કે હું મોડો આવીશ") == ("નિકેત", "હું મોડો આવીશ")
+
+    # 4. Clarify question + attach next answer
+    r_c1 = pipe.process("open")
+    assert r_c1["action"] == "clarify"
+    with patch("core.tool_manager.manager.tool_manager.execute_tool", return_value={"success": True, "message": "Opened notepad"}) as mock_open:
+        r_c2 = pipe.process("notepad")
+        assert r_c2["action"] == "open_app"
+        mock_open.assert_called_once_with("open_app", app_name="notepad")

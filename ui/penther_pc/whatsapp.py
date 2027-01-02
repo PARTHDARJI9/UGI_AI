@@ -4,19 +4,19 @@ pip install pyautogui pyperclip pygetwindow uiautomation
 import difflib, json, os, re, subprocess, time, urllib.parse, webbrowser
 
 APP = r"(?:whats\s?app|વો?ટ્સ\s?(?:એ|ઍ)પ|વ્હો?ટ્સ\s?(?:એ|ઍ)પ|व्हाट्स\s?(?:ए|ऐ)प|वॉट्स\s?(?:ए|ऐ)प)"
-MSG = r"(?:msg|message|massage|mesej|મેસેજ|मैसेज|मेसेज|संदेश)"
-SEND = r"(?:moklo|mokalo|mokal|mokli\s+d[eo]|મોકલો|મોકલ|મોકલી\s+દે)"
+MSG = r"(?:msg|message|massage|mesej|mes|મેસેજ|મેસ|मैसेज|मेसेज|संदेश)"
+SEND = r"(?:mokal(?:o)?|mokli\s+d[eo]|lakh(?:o)?|kahi\s+d[eo]|kahe(?:je)?|kar(?:o|i\s+d[eo])?|મોકલ(?:ો)?|મોકલી\s+દે|લખ(?:ો)?|કહી\s+દે|કહેજે|કર(?:ો)?)"
 KE = r"(?:\bke\b|કે)"
 NE = r"(?:\bne\b|ને)"
 PATTERNS = [
     # "<name> ne <text> kari ne mes mokal"
-    rf"(?P<name>.+?)\s*{NE}\s+(?P<text>.+?)\s+(?:kari\s*ne|karine|એમ\s+કરીને|કરીને)\s+(?:{MSG}|mes|મેસ)\s+{SEND}\s*$",
-    # "<name> ne message mokal ke <text>"
-    rf"(?P<name>.+?)\s*{NE}\s*(?:{MSG}|mes)\s*{SEND}\s*{KE}\s+(?P<text>.+)",
+    rf"(?P<name>.+?)\s*{NE}\s+(?P<text>.+?)\s+(?:kari\s*ne|karine|એમ\s+કરીને|કરીને)\s+(?:{MSG})\s+{SEND}\s*$",
+    # "<name> ne message mokal/lakh/kahi de ke <text>"
+    rf"(?P<name>.+?)\s*{NE}\s*(?:{MSG}\s+)?(?:mokal(?:o)?|mokli\s+d[eo]|lakh(?:o)?|kahi\s+d[eo]|kahe(?:je)?|મોકલ(?:ો)?|મોકલી\s+દે|લખ(?:ો)?|કહી\s+દે|કહેજે)\s*{KE}\s+(?P<text>.+)",
     # "<name> ne whatsapp kar ke <text>"
     rf"(?P<name>.+?)\s*{NE}\s*{APP}\s*(?:karo|kar|કરો|કર)\s*{KE}\s+(?P<text>.+)",
-    # "<name> ne msg karo ke <text>" / "<name> ne mes kar ke <text>"
-    rf"(?P<name>.+?)\s*(?:\bne\b|ને)\s*(?:{MSG}|mes|મેસ)\s*(?:karo|kar do|kari do|kari de|kar|moklo|mokalo|કરી દો|કરી દે|કરો|કર|મોકલો)\s*(?:\bke\b|કે)\s+(?P<text>.+)",
+    # "<name> ne msg/mes/message karo ke <text>"
+    rf"(?P<name>.+?)\s*{NE}\s*{MSG}\s*(?:karo|kar do|kari do|kari de|kar|moklo|mokalo|lakh|lakho|કરી દો|કરી દે|કરો|કર|મોકલો|મોકલ|લખ|લખો)\s*{KE}\s+(?P<text>.+)",
     # Hindi: "<name> ko msg karo ki <text>"
     rf"(?P<name>.+?)\s*(?:\bko\b|को)\s*{MSG}\s*(?:karo|kar do|bhejo|bhej do|करो|कर दो|भेजो|भेज दो)\s*(?:\bki\b|\bke\b|कि|की)\s+(?P<text>.+)",
     # English: "send a message to <name> that <text>"
