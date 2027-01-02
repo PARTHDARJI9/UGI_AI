@@ -272,7 +272,7 @@ class CoreChatPipeline:
                 return f"WhatsApp na khulyu: {exc}", "whatsapp_chat"
 
         if re.search(
-            r"(?:whats\s?app|વોટ્સએપ).*(?:kono|kon|koino|whose|unread|aavelo|aavyo|કોનો|આવેલો|આવ્યો).*(?:msg|message|મેસેજ)|"
+            r"(?:whats\s?app|વોટ્સએપ)?.*(?:kono|kon|koino|koi\s+no|whose|unread|aavelo|aavyo|aavya|કોનો|કોઈનો|આવેલો|આવ્યો).*(?:msg|message|mes|મેસેજ)|"
             r"(?:check|read)\s+(?:my\s+)?whats\s?app\s+(?:messages?|chats?)",
             clean,
         ):
@@ -587,6 +587,22 @@ class CoreChatPipeline:
             return ok_msg
         err = (res or {}).get("message") if isinstance(res, dict) else "Tool execution failed"
         return f"Kaam na thayu: {err}"
+
+    @staticmethod
+    def _is_sensitive_success_claim(text: str) -> bool:
+        """Detect LLM claiming send/delete/lock/shutdown succeeded (only Python code may emit these)."""
+        low = (text or "").lower()
+        if re.search(
+            r"\b(?:sent|mokli\s+didho|mokalyo|deleted|delete\s+kari|locked|lock\s+kari|shut\s*down|restarted)\b",
+            low,
+        ):
+            return True
+        return bool(
+            re.search(
+                r"(?:મેસેજ\s+મોકલી\s+દીધો|મોકલી\s+દીધો|મોકલ્યો|ડિલીટ\s+કર્યું|લૉક\s+કર્યું|લોક\s+કર્યું)",
+                text or "",
+            )
+        )
 
     @staticmethod
     def _is_fake_action_claim(text: str) -> bool:
@@ -930,8 +946,8 @@ class CoreChatPipeline:
                 else:
                     err = (tool_res or {}).get("message", "Tool fail thayu")
                     reply = f"Kaam na thayu: {err}"
-            elif not executed_tools and self._is_fake_action_claim(text_out):
-                reply = "Aa kaam mate koi tool run nathi thayu, etle hu khotu nahi kahu — aa command hal support nathi ke puchhelo tool chalayo nathi."
+            elif self._is_sensitive_success_claim(text_out) or (not executed_tools and self._is_fake_action_claim(text_out)):
+                reply = "Aa kaam mate koi tool run nathi thayu, etle hu khotu nahi kahu — send, delete, lock ke shutdown fakt tamari confirmation pachi j code thi thay chhe."
             else:
                 reply = text_out
             break

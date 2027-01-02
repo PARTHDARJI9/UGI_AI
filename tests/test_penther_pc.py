@@ -1288,3 +1288,33 @@ def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_pa
         assert r_unr["action"] == "whatsapp_chat"
         assert "Niket Darji" in r_unr["reply"]
         assert "mokli" not in r_unr["reply"].lower()
+
+
+def test_bhag1_no_fake_send_delete_lock_and_question_guard():
+    from unittest.mock import AsyncMock
+    from ui.penther_pc import whatsapp as wa
+
+    # 1. Question phrases must NEVER be parsed as send
+    for q in (
+        "whatsapp ma kono message aavelo che mane janav jo",
+        "koi no message aavyo?",
+        "કોઈનો મેસેજ આવ્યો?",
+    ):
+        assert wa.parse(q) is None
+
+    pipe = CoreChatPipeline()
+    with patch("ui.penther_pc.whatsapp.read_unread_chats", return_value=("ok", [])), \
+         patch("ui.penther_pc.whatsapp.send") as mock_send:
+        r_q = pipe.process("koi no message aavyo?")
+        assert r_q["action"] == "whatsapp_chat"
+        mock_send.assert_not_called()
+
+    # 2. LLM claiming send/delete/lock succeeded is ALWAYS blocked by code
+    for fake_txt in (
+        "WhatsApp માં 'kono' ને મેસેજ મોકલી દીધો છે.",
+        "File deleted successfully.",
+        "PC locked.",
+    ):
+        with patch.object(pipe.router, "generate_async", new=AsyncMock(return_value=(None, fake_txt))):
+            r = pipe.process("test sensitive guard")
+            assert "confirmation pachi j code thi thay chhe" in r["reply"]

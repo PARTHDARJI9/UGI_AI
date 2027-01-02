@@ -26,7 +26,7 @@ OPEN = rf"^\s*{APP}\s*(?:open|ઓપન|ખોલ(?:ી)?|khol(?:i)?)\s*(?:kar(?
 LEAD = rf"^\s*(?:(?:hey\s+)?(?:penther|panther|પેન્થર)[\s,]+)?(?:{APP}\s*(?:par|pe|ma|per|પર|પે|માં|पर|पे|में)?\s*)?"
 
 
-_INTERROGATIVE_CONTACTS = {"kono", "kon", "koino", "koi", "kone", "whose", "who", "કોનો", "કોણ", "કોને"}
+_INTERROGATIVE_CONTACTS = {"kono", "kon", "koino", "koi no", "koi", "kone", "whose", "who", "કોનો", "કોણ", "કોને", "કોઈનો"}
 
 
 def parse(command):
@@ -34,7 +34,7 @@ def parse(command):
     s = re.sub(OPEN, "", command.strip(), flags=re.I)
     s = re.sub(LEAD, "", s, flags=re.I)
     s = re.sub(r"^(?:માં|પર)\s*", "", s)
-    if re.search(r"\b(?:aavelo|aavyo|aavya|unread|incoming|received)\b|આવેલો|આવ્યો", s, flags=re.I):
+    if re.search(r"\b(?:aavelo|aavyo|aavya|aavela|aavi|unread|incoming|received)\b|આવેલો|આવ્યો|આવ્યા", s, flags=re.I):
         return None
     for p in PATTERNS:
         m = re.match(p, s, flags=re.I | re.S)
