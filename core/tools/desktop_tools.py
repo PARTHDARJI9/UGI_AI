@@ -79,6 +79,18 @@ def _whatsapp_open(profile_hint: str = "", **_kwargs) -> str:
     return msg
 
 
+def _read_unread_whatsapp(**_kwargs) -> str:
+    from ui.penther_pc import whatsapp as wa
+    status, items = wa.read_unread_chats()
+    if status == "ask_profile":
+        return items[0] if items else "Kaya Chrome ma WhatsApp kholu?"
+    if status == "unreadable":
+        return "WhatsApp ni unread chat list vanchi shaki nahi."
+    if items:
+        return "WhatsApp chat list ma unread chats: " + " | ".join(items)
+    return "WhatsApp chat list ma koi unread message dekhayo nathi."
+
+
 def _youtube_play(query: str = "", **_kwargs) -> str:
     q = str(query or "").strip()
     webbrowser.open(f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}")
@@ -194,6 +206,7 @@ def ensure_desktop_tools_registered():
     tool_manager.register_tool("open_app", _open_app, "Open a Windows PC application or website", "SYSTEM", RiskLevel.LOW)
     tool_manager.register_tool("close_app", _close_app, "Gracefully close an open PC application window", "SYSTEM", RiskLevel.LOW)
     tool_manager.register_tool("whatsapp_open", _whatsapp_open, "Open WhatsApp Desktop or WhatsApp Web", "COMMUNICATION", RiskLevel.LOW)
+    tool_manager.register_tool("read_unread_whatsapp", _read_unread_whatsapp, "Read ONLY unread contact names and counts from WhatsApp chat list (no message text)", "COMMUNICATION", RiskLevel.LOW)
     tool_manager.register_tool("whatsapp_chat", _whatsapp_chat, "Open a WhatsApp contact chat or prepare a message", "COMMUNICATION", RiskLevel.LOW)
     tool_manager.register_tool("youtube_play", _youtube_play, "Search and play a song or video on YouTube", "WEB", RiskLevel.LOW)
     tool_manager.register_tool("web_search", _web_search, "Search Google in browser", "WEB", RiskLevel.LOW)

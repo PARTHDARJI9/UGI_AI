@@ -270,27 +270,54 @@ def open_whatsapp_smart(profile_hint: str = "") -> tuple[str, str]:
     return "opened", "Chrome ma WhatsApp Web kholi didhu chhe."
 
 
+def _extract_unread_name_and_count(raw_item_name: str) -> str | None:
+    """Extract ONLY contact/chat name and unread count; strip all message preview text."""
+    text = (raw_item_name or "").strip()
+    if not text or "unread" not in text.lower():
+        return None
+    m_cnt = re.search(r"(\d+)\s*unread", text, re.IGNORECASE)
+    count = int(m_cnt.group(1)) if m_cnt else 1
+    before_unread = re.split(r",?\s*(?:\d+\s*)?unread\b", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    name = before_unread.split(",")[0].strip(" -|:\t\n")
+    name = re.sub(r"\s+\d{1,2}:\d{2}\s*(?:AM|PM)?$", "", name, flags=re.IGNORECASE).strip()
+    if not name:
+        return None
+    return f"{name} ({count} unread)"
+
+
 def read_unread_chats() -> tuple[str, list[str]]:
-    """Open WhatsApp and check visible unread chat items via UIAutomation (never sends anything)."""
+    """Open WhatsApp chat list and read ONLY unread contact names + counts (never opens chats or reads message text)."""
     status, msg = open_whatsapp_smart()
     if status == "ask_profile":
         return "ask_profile", [msg]
     unread: list[str] = []
+    readable = False
     try:
         import uiautomation as auto
         ctrl = auto.GetForegroundControl()
         if ctrl and "whatsapp" in (getattr(ctrl, "Name", "") or "").lower():
+            readable = True
+            rect = getattr(ctrl, "BoundingRectangle", None)
+            win_left = getattr(rect, "left", 0) if rect else 0
+            win_w = max(1, (getattr(rect, "right", 1200) - win_left) if rect else 1200)
+            max_list_x = win_left + int(win_w * 0.48)
             for el, _d in auto.WalkControl(ctrl, maxDepth=8):
                 ctype = (getattr(el, "ControlTypeName", "") or "").lower()
                 if "listitem" not in ctype:
                     continue
+                er = getattr(el, "BoundingRectangle", None)
+                if er and er.left > max_list_x:
+                    continue
                 nm = (getattr(el, "Name", "") or "").strip()
-                if nm and "unread" in nm.lower():
-                    unread.append(nm)
-                    if len(unread) >= 5:
+                formatted = _extract_unread_name_and_count(nm)
+                if formatted:
+                    unread.append(formatted)
+                    if len(unread) >= 8:
                         break
     except Exception:
         pass
+    if not readable:
+        return "unreadable", []
     return "ok", unread
 
 

@@ -148,7 +148,12 @@ class CoreVoiceLoop:
                 if reply and not self._interrupted.is_set():
                     dur = max(1.0, min(15.0, len(reply) / 14.0))
                     self.on_lipsync(reply[:480], dur)
-                    self.speak_fn(reply[:480])
+                    import re as _re
+                    sentences = [s.strip() for s in _re.split(r"(?<=[.!?।])\s+", reply[:480]) if s.strip()] or [reply[:480]]
+                    for sent in sentences:
+                        if self._interrupted.is_set():
+                            break
+                        self.speak_fn(sent)
                     try:
                         from ui.penther_pc import voice as penther_voice
                         first_audio_ms = float(penther_voice.last_tts_metrics.get("first_audio_ms", 0.0))
