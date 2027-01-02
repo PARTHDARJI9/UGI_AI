@@ -15,14 +15,14 @@ PATTERNS = [
     rf"(?P<name>.+?)\s*{NE}\s*(?:{MSG}|mes)\s*{SEND}\s*{KE}\s+(?P<text>.+)",
     # "<name> ne whatsapp kar ke <text>"
     rf"(?P<name>.+?)\s*{NE}\s*{APP}\s*(?:karo|kar|કરો|કર)\s*{KE}\s+(?P<text>.+)",
-    # Gujarati / romanised: "<name> ne msg karo ke <text>"
-    rf"(?P<name>.+?)\s*(?:\bne\b|ને)\s*{MSG}\s*(?:karo|kar do|kari do|kari de|kar|moklo|mokalo|કરી દો|કરી દે|કરો|કર|મોકલો)\s*(?:\bke\b|કે)\s+(?P<text>.+)",
+    # "<name> ne msg karo ke <text>" / "<name> ne mes kar ke <text>"
+    rf"(?P<name>.+?)\s*(?:\bne\b|ને)\s*(?:{MSG}|mes|મેસ)\s*(?:karo|kar do|kari do|kari de|kar|moklo|mokalo|કરી દો|કરી દે|કરો|કર|મોકલો)\s*(?:\bke\b|કે)\s+(?P<text>.+)",
     # Hindi: "<name> ko msg karo ki <text>"
     rf"(?P<name>.+?)\s*(?:\bko\b|को)\s*{MSG}\s*(?:karo|kar do|bhejo|bhej do|करो|कर दो|भेजो|भेज दो)\s*(?:\bki\b|\bke\b|कि|की)\s+(?P<text>.+)",
     # English: "send a message to <name> that <text>"
     rf"(?:send\s+)?(?:a\s+)?(?:{APP}\s+)?{MSG}\s+(?:to\s+)?(?P<name>.+?)\s+(?:that|saying)\s+(?P<text>.+)",
 ]
-OPEN = rf"^\s*{APP}\s*(?:open|ઓપન|ખોલ(?:ી)?|khol(?:i)?)\s*(?:kari\s*ne|karine|કરીને|ne|ને)?\s*"
+OPEN = rf"^\s*{APP}\s*(?:open|ઓપન|ખોલ(?:ી)?|khol(?:i)?)\s*(?:kar(?:o)?\s*(?:and|ane|અને)|kari\s*ne|karine|કરીને|ne|ને|and|ane|અને)?\s*"
 LEAD = rf"^\s*(?:(?:hey\s+)?(?:penther|panther|પેન્થર)[\s,]+)?(?:{APP}\s*(?:par|pe|ma|per|પર|પે|માં|पर|पे|में)?\s*)?"
 
 

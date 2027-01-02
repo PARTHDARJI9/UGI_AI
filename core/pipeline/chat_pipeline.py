@@ -286,6 +286,20 @@ class CoreChatPipeline:
             except RuntimeError as exc:
                 return str(exc), "whatsapp_chat"
 
+        m_wa_draft = re.match(
+            r"^(?:whats\s?app\s*(?:open|khol(?:o)?)\s*(?:kar(?:o)?\s*(?:and|ane)|kari\s*ne|and|ane)?\s*)?"
+            r"(?P<name>.+?)\s*(?:ne|ને)\s*(?:msg|message|mes|whatsapp|મેસેજ)\s*(?:kar(?:o|i\s*de)?|mokal(?:o)?|કર(?:ો)?|મોકલ(?:ો)?)\s*$",
+            clean,
+        )
+        if m_wa_draft:
+            cname = m_wa_draft.group("name").strip()
+            try:
+                saved_name, _ = wa.lookup(cname)
+                wa.open_whatsapp_smart()
+                return f"{saved_name} ne shu message moklvo chhe?", "whatsapp_chat"
+            except Exception as exc:
+                return f"WhatsApp na khulyu: {exc}", "whatsapp_chat"
+
         m_wa_chat = re.match(
             r"^(?:(?:whats\s?app\s+(?:ma|par)\s+)(?P<n1>.+?)\s+ni\s+chat\s+(?:khol|kholo|open(?:\s+karo)?)|"
             r"(?:open\s+)(?P<n2>.+?)\s+chat\s+(?:on\s+)?whats\s?app|"

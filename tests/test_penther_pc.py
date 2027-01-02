@@ -1268,3 +1268,14 @@ def test_tool_calling_agent_6step_safety_gemini_fallback_and_30_phrasings(tmp_pa
             if out["action"] == expected_act and out["reply"]:
                 passed_30 += 1
     assert passed_30 == 30, f"Expected 30/30, got {passed_30}/30"
+
+    # 5. Combined "whatsapp open kar and niket ne mes kar ..."
+    with patch("ui.penther_pc.whatsapp.has_app", return_value=False), \
+         patch("ui.penther_pc.whatsapp.list_chrome_profiles", return_value=[{"folder": "Default", "name": "Parth", "email": "p@g.com"}]), \
+         patch("ui.penther_pc.whatsapp.find_whatsapp_tabs_via_uia", return_value=([], 0)), \
+         patch("ui.penther_pc.whatsapp.open_web"), \
+         patch("ui.penther_pc.whatsapp.prepare", return_value="Niket Darji"):
+        r_d1 = pipe.process("whatsapp open kar and niket ne mes kar")
+        assert "shu message moklvo chhe?" in r_d1["reply"]
+        r_d2 = pipe.process("whatsapp open kar and niket ne mes kar ke hu 5 minit ma avu")
+        assert "Mokalu?" in r_d2["reply"]
